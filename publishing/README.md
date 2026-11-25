@@ -1,6 +1,8 @@
 # Rebirth / SeedRestart 发布工作区
 
-状态：用户已确认 Rebirth 封面；v0.5.3 已完成正式版 v0.111.1 与 public-beta v0.113.1 的 Standard 单人及双人实机验收、正式构建并上传到现有私密工坊条目。
+状态：v0.5.4 已于 2026-11-25 构建并上传现有私密工坊条目；本轮加入 beta v0.114.0 与运行时能力检测，正式版单人和双人手动测试通过。封面和标题保持用户审核版本。
+
+v0.5.4 发布 DLL SHA-256：`C5985636884FE280087F00F519AEFEDE00264F6699C24C313291B3C4F67815EC`。发布 DLL 不包含测试驱动，27 项协议/配置测试及四版接口/RNG 调用检查通过。
 
 条目 ID：`3840381989`。  
 工坊链接：https://steamcommunity.com/sharedfiles/filedetails/?id=3840381989

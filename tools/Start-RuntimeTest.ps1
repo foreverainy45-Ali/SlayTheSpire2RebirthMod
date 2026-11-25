@@ -3,11 +3,13 @@ param(
     [ValidateSet('Standard','Daily','Blitz')][string]$GameMode='Standard',
     [switch]$Windowed,
     [switch]$Official,
-    [ValidateRange(2,4)][int]$Players=2
+    [ValidateRange(2,4)][int]$Players=2,
+    [ValidatePattern('^[A-Za-z0-9]+$')][string]$Cohort
 )
 $ErrorActionPreference='Stop'
 $workspace=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $testKey=if($Official){"official-$Mode"}else{$Mode}
+if($Cohort){$testKey="$Cohort-$Mode"}
 $testGame=Join-Path $workspace ".work\games\$testKey"
 $probe=Join-Path $workspace ".work\probe\$testKey"
 New-Item -ItemType Directory -Path $probe -Force | Out-Null

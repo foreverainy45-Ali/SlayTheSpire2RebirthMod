@@ -28,22 +28,9 @@ internal static class GameCompatibility
 
     public static bool TrySelectRuntimeProfile(string version, out string reason)
     {
-        string normalized = version.Trim().TrimStart('v');
-        RunStartProfile expected = normalized switch
-        {
-            "0.107.1" or "0.111.1" => RunStartProfile.NativeCharacterSingleplayer,
-            "0.113.1" => RunStartProfile.PreparedPlayerState,
-            _ => default
-        };
-        if (normalized is not ("0.107.1" or "0.111.1" or "0.113.1"))
-        {
-            reason = $"unsupported release {version}";
-            return false;
-        }
-
         try
         {
-            return TrySelectKnownRuntimeProfile(version, expected, out reason);
+            return TrySelectByCapabilities(version, out reason);
         }
         catch (Exception e)
         {
@@ -52,7 +39,7 @@ internal static class GameCompatibility
         }
     }
 
-    private static bool TrySelectKnownRuntimeProfile(string version, RunStartProfile expected, out string reason)
+    private static bool TrySelectByCapabilities(string version, out string reason)
     {
         var singleplayerStarts = typeof(NGame).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Where(m => m.Name == "StartNewSingleplayerRun")
@@ -62,11 +49,21 @@ internal static class GameCompatibility
         bool preparedStart = singleplayerStarts.Any(m =>
             m.GetParameters() is var p && p.Length == 9 && p[0].ParameterType == typeof(Player));
         bool hasCustomRunFlag = AccessTools.Property(typeof(RunState), "IsCustomGame") != null;
-        int createRunParameterCount = typeof(RunState)
+        var createRun = typeof(RunState)
             .GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-            .Single(m => m.Name == "CreateForNewRun")
-            .GetParameters().Length;
-        bool hasInternalStart = AccessTools.Method(typeof(NGame), "StartRun", [typeof(RunState)]) != null;
+            .Single(m => m.Name == "CreateForNewRun");
+        int createRunParameterCount = createRun.GetParameters().Length;
+        bool nativeShape = nativeStart && !preparedStart && !hasCustomRunFlag && createRunParameterCount == 6;
+        bool preparedShape = !nativeStart && preparedStart && hasCustomRunFlag && createRunParameterCount == 7;
+        var startRun = AccessTools.Method(typeof(NGame), "StartRun", [typeof(RunState)]);
+        bool hasInternalStart = startRun != null && typeof(Task).IsAssignableFrom(startRun.ReturnType);
+        Type[] createArgs = preparedShape
+            ? [typeof(IReadOnlyList<Player>), typeof(IReadOnlyList<ActModel>), typeof(IReadOnlyList<ModifierModel>),
+                typeof(GameMode), typeof(bool), typeof(int), typeof(string)]
+            : [typeof(IReadOnlyList<Player>), typeof(IReadOnlyList<ActModel>), typeof(IReadOnlyList<ModifierModel>),
+                typeof(GameMode), typeof(int), typeof(string)];
+        bool hasRunFactory = createRun.ReturnType == typeof(RunState) &&
+            createRun.GetParameters().Select(p => p.ParameterType).SequenceEqual(createArgs);
         bool hasCompatibleLobby = typeof(StartRunLobby)
             .GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Any(c => c.GetParameters() is var p &&
@@ -77,26 +74,25 @@ internal static class GameCompatibility
         bool hasNamedRngConstructor = typeof(Rng).GetConstructor([typeof(ulong), typeof(string)]) != null ||
             typeof(Rng).GetConstructor([typeof(uint), typeof(string)]) != null;
 
-        bool shapeMatches = expected switch
+        bool hasLossSettlement = AccessTools.Method(typeof(RunManager), "OnEnded", [typeof(bool)]) is { } ended &&
+            !typeof(Task).IsAssignableFrom(ended.ReturnType);
+        bool hasSetup = AccessTools.Method(typeof(RunManager), "SetUpNewSingleplayer",
+                [typeof(RunState), typeof(bool), typeof(DateTimeOffset?)])?.ReturnType == typeof(void) &&
+            AccessTools.Method(typeof(RunManager), "SetUpNewMultiplayer",
+                [typeof(RunState), typeof(StartRunLobby), typeof(bool), typeof(DateTimeOffset?)])?.ReturnType == typeof(void);
+        if (!(nativeShape || preparedShape) || !hasRunFactory || !hasInternalStart || !hasCompatibleLobby ||
+            !hasChaoticRngConstructor || !hasNamedRngConstructor || !hasLossSettlement || !hasSetup)
         {
-            RunStartProfile.NativeCharacterSingleplayer =>
-                nativeStart && !preparedStart && !hasCustomRunFlag && createRunParameterCount == 6,
-            RunStartProfile.PreparedPlayerState =>
-                !nativeStart && preparedStart && hasCustomRunFlag && createRunParameterCount == 7,
-            _ => false
-        };
-        if (!shapeMatches || !hasInternalStart || !hasCompatibleLobby ||
-            !hasChaoticRngConstructor || !hasNamedRngConstructor)
-        {
-            reason = $"release {version} API shape did not match {expected} " +
+            reason = $"release {version} has incompatible runtime capabilities " +
                 $"(native={nativeStart}, prepared={preparedStart}, custom={hasCustomRunFlag}, " +
                 $"createArgs={createRunParameterCount}, startRun={hasInternalStart}, lobby={hasCompatibleLobby}, " +
-                $"chaoticRng={hasChaoticRngConstructor}, namedRng={hasNamedRngConstructor})";
+                $"chaoticRng={hasChaoticRngConstructor}, namedRng={hasNamedRngConstructor}, " +
+                $"factory={hasRunFactory}, loss={hasLossSettlement}, setup={hasSetup})";
             return false;
         }
 
-        StartProfile = expected;
-        reason = $"{expected} (CreateForNewRun={createRunParameterCount} args)";
+        StartProfile = nativeShape ? RunStartProfile.NativeCharacterSingleplayer : RunStartProfile.PreparedPlayerState;
+        reason = $"{StartProfile} (capability detection; CreateForNewRun={createRunParameterCount} args)";
         return true;
     }
 

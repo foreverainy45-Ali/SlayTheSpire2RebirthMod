@@ -25,10 +25,10 @@ public static class ModEntry
             Log.Warn($"[SeedRestart] Unsupported game {version}; no patches installed: {compatibility}.");
             return;
         }
-        ModRegistry.Register("SeedRestart", "快速换种重开 / Seed Restart", "0.5.3", Assembly.GetExecutingAssembly()).Done();
+        ModRegistry.Register("SeedRestart", "快速换种重开 / Seed Restart", "0.5.4", Assembly.GetExecutingAssembly()).Done();
         Harmony.PatchAll(Assembly.GetExecutingAssembly());
         EnsureController();
-        Log.Info($"[SeedRestart] 0.5.3 loaded for game {version}; runtime profile={compatibility}. Official and public-beta start paths remain isolated; QuickSL files/configuration untouched.");
+        Log.Info($"[SeedRestart] 0.5.4 loaded for game {version}; runtime profile={compatibility}. Official and public-beta start paths remain isolated; QuickSL files/configuration untouched.");
     }
 
     internal static RestartController? EnsureController(NGame? game = null)
