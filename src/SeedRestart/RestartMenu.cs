@@ -6,7 +6,6 @@ namespace SeedRestart;
 
 public static class RestartMenu
 {
-    [PauseMenuButton("换种重开", Key = "seed_restart.pause_menu.rebirth", Order = 20)]
     public static async Task RestartFromPauseMenu()
     {
         Log.Info("[SeedRestart] Pause-menu restart button invoked.");

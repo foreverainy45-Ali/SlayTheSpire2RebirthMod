@@ -5,6 +5,7 @@ using Godot;
 using HarmonyLib;
 using JmcModLib.Prefabs;
 using JmcModLib.UI.PauseMenu;
+using JmcModLib.Config;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Daily;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -59,6 +60,7 @@ internal static class RuntimeProbe
             {
                 "Daily" => "DAILY_RUN_EPOCH",
                 "Blitz" => "BLITZ_EPOCH",
+                "Dread" => "DREAD_EPOCH",
                 _ => null
             };
             if (requiredEpoch != null && !SaveManager.Instance.Progress.Epochs.Any(e => e.Id == requiredEpoch && e.State == EpochState.Revealed))
@@ -157,6 +159,21 @@ internal static class RuntimeProbe
                                 if (!PressPopupButton(false)) AccessTools.Method(typeof(RestartController), "Vote").Invoke(controller, [false]);
                                 break;
                             case "cancel": AccessTools.Method(typeof(RestartController), "Abort").Invoke(controller, ["probe cancellation"]); break;
+                            case "preview": controller.PreviewWaiting(); break;
+                            case "close_preview":
+                                if (AccessTools.Field(typeof(RestartController), "_ui").GetValue(controller) is RestartUi view) view.Close();
+                                break;
+                            case "config":
+                                string configKey = command.RootElement.GetProperty("key").GetString()!;
+                                object configValue = command.RootElement.GetProperty("value").ValueKind switch
+                                {
+                                    JsonValueKind.True => true, JsonValueKind.False => false,
+                                    JsonValueKind.Number => command.RootElement.GetProperty("value").GetInt32(),
+                                    _ => command.RootElement.GetProperty("value").GetString()!
+                                };
+                                if (!ConfigManager.SetValue(configKey, configValue, typeof(RestartSettings).Assembly))
+                                    throw new InvalidOperationException("Config update failed: " + configKey);
+                                break;
                             case "sl":
                                 var service = AppDomain.CurrentDomain.GetAssemblies().First(a => a.GetName().Name == "QuickSL").GetType("QuickSL.Core.QuickSlService")!;
                                 EnsureQuickSlAutoApproval();
@@ -182,7 +199,12 @@ internal static class RuntimeProbe
                     modifiers = state?.Modifiers.Select(m => m.ToSerializable()),
                     dailyTime = manager.DailyTime, totalFloor = state?.TotalFloor,
                     startedWithNeow = state?.ExtraFields.StartedWithNeow,
-                    players = state?.Players.Select(p => new { id = p.NetId, character = p.Character.Id.ToString() }),
+                    players = state?.Players.Select(p => new { id = p.NetId, character = p.Character.Id.ToString(), rotating = GameCompatibility.IsRotatingDread(p) }),
+                    settingsEntries = ConfigManager.GetEntries(typeof(RestartSettings).Assembly).Select(e => e.Key),
+                    menuVisible = RestartSettings.MenuVisible, quotesEnabled = RestartSettings.ShowQuotes,
+                    voteSeconds = RestartSettings.EffectiveVoteSeconds, allowClient = RestartSettings.AllowClientRequests,
+                    confirmSingleplayer = RestartSettings.ConfirmSingleplayer, quoteStatus = controller.QuoteStatus,
+                    dreadStreak = ReadDreadStreak(localPlayer, mode == "single"),
                     netType = manager.NetService?.Type.ToString(), connected = manager.NetService?.IsConnected,
                     netIdentity = manager.NetService == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(manager.NetService),
                     request, committed = controller.IsCommitted,
@@ -230,10 +252,20 @@ internal static class RuntimeProbe
         object first = method.GetParameters()[0].ParameterType == typeof(CharacterModel)
             ? ModelDb.Character<Ironclad>()
             : Player.CreateForNewRun<Ironclad>(UnlockState.all, 1);
+        if (mode.ToString() == "Dread" && first is Player dreadPlayer)
+            AccessTools.Property(dreadPlayer.ExtraFields.GetType(), "IsPlayingRotatingCharacter")?.SetValue(dreadPlayer.ExtraFields, true);
+        int ascension = mode.ToString() == "Dread" ? 10 : 0;
         object?[] args = method.GetParameters().Length == 9
-            ? [first, true, ActModel.GetDefaultList(), Array.Empty<ModifierModel>(), seed, mode, false, 0, dailyTime]
-            : [first, true, ActModel.GetDefaultList(), Array.Empty<ModifierModel>(), seed, mode, 0, dailyTime];
+            ? [first, true, ActModel.GetDefaultList(), Array.Empty<ModifierModel>(), seed, mode, false, ascension, dailyTime]
+            : [first, true, ActModel.GetDefaultList(), Array.Empty<ModifierModel>(), seed, mode, ascension, dailyTime];
         await (Task)method.Invoke(game, args)!;
+    }
+
+    private static object? ReadDreadStreak(Player? player, bool singleplayer)
+    {
+        var stats = player == null ? null : SaveManager.Instance.Progress.GetStatsForCharacter(player.Character.Id);
+        return stats == null ? null : AccessTools.Property(stats.GetType(),
+            singleplayer ? "CurrentSingleplayerDreadWinStreak" : "CurrentMultiplayerDreadWinStreak")?.GetValue(stats);
     }
 
     private static bool _quickSlAutoApprovalInstalled;

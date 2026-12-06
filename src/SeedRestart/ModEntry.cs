@@ -2,6 +2,8 @@ using System.Reflection;
 using Godot;
 using HarmonyLib;
 using JmcModLib.Core;
+using JmcModLib.Config.Storage;
+using JmcModLib.UI.PauseMenu;
 using MegaCrit.Sts2.Core.Debug;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
@@ -12,6 +14,9 @@ namespace SeedRestart;
 [ModInitializer(nameof(Initialize))]
 public static class ModEntry
 {
+    internal const string Version = "0.6.0";
+    internal static string CompatibilityStatus = "尚未检查";
+    private static bool _compatible;
     internal static readonly Harmony Harmony = new("Foreverain.SeedRestart");
     internal static RestartController? Controller;
 #if RUNTIME_PROBE
@@ -20,19 +25,28 @@ public static class ModEntry
     public static void Initialize()
     {
         var version = ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? "unknown";
-        if (!GameCompatibility.TrySelectRuntimeProfile(version, out string compatibility))
+        _compatible = GameCompatibility.TrySelectRuntimeProfile(version, out string compatibility);
+        CompatibilityStatus = (_compatible ? "接口检查通过：" : "功能停用：") + compatibility;
+        RestartSettings.InitializeFiles();
+        ModRegistry.Register("SeedRestart", "Rebirth / 快速换种重开", Version, Assembly.GetExecutingAssembly())
+            .WithConfigStorage(new JsonConfigStorage(RestartSettings.UserDirectory)).Done();
+        PauseMenuRegistry.RegisterButton(new PauseMenuButtonOptions("seed_restart.pause_menu.rebirth", "换种重开")
+        {
+            Order = 20, VisibleWhen = _ => RestartSettings.MenuVisible
+        }, (Func<Task>)RestartMenu.RestartFromPauseMenu, Assembly.GetExecutingAssembly());
+        if (!_compatible)
         {
             Log.Warn($"[SeedRestart] Unsupported game {version}; no patches installed: {compatibility}.");
             return;
         }
-        ModRegistry.Register("SeedRestart", "快速换种重开 / Seed Restart", "0.5.4", Assembly.GetExecutingAssembly()).Done();
         Harmony.PatchAll(Assembly.GetExecutingAssembly());
         EnsureController();
-        Log.Info($"[SeedRestart] 0.5.4 loaded for game {version}; runtime profile={compatibility}. Official and public-beta start paths remain isolated; QuickSL files/configuration untouched.");
+        Log.Info($"[SeedRestart] {Version} loaded for game {version}; runtime profile={compatibility}. Official and public-beta start paths remain isolated; QuickSL files/configuration untouched.");
     }
 
     internal static RestartController? EnsureController(NGame? game = null)
     {
+        if (!_compatible) return null;
         if (Controller != null) return Controller;
         game ??= NGame.Instance;
         if (game == null || !GodotObject.IsInstanceValid(game) || !game.IsInsideTree())

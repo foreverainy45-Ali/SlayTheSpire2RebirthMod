@@ -21,17 +21,18 @@ public sealed class RestartBallot
     public string? NewSeed { get; private set; }
 
     public RestartBallot(string requestId, string runToken, IEnumerable<ulong> members,
-        ulong initiator, DateTimeOffset now)
+        ulong initiator, DateTimeOffset now, int voteSeconds = 30)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
         ArgumentException.ThrowIfNullOrWhiteSpace(runToken);
+        if (voteSeconds is not (30 or 60 or 90)) throw new ArgumentOutOfRangeException(nameof(voteSeconds));
         _members = members.ToHashSet();
         if (_members.Count == 0 || !_members.Contains(initiator))
             throw new ArgumentException("Initiator must belong to a nonempty membership.");
         RequestId = requestId;
         RunToken = runToken;
         Initiator = initiator;
-        Deadline = now.AddSeconds(30);
+        Deadline = now.AddSeconds(voteSeconds);
         _votes.Add(initiator);
     }
 

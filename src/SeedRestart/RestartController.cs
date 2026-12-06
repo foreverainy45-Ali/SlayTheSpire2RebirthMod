@@ -23,7 +23,11 @@ internal sealed class RestartController
 {
     private readonly NGame _game;
     private readonly RestartUi _ui;
-    private readonly QuoteCatalog _quotes;
+    private QuoteCatalog _quotes = QuoteCatalog.Parse("{\"quotes\":[]}");
+    private string _quoteStatus = "尚未读取";
+    private string? _waitReason;
+    private DateTimeOffset _lastDiagnostic;
+    private bool _preview;
     private QuickSlCompatibility _sl;
     private INetGameService? _net;
     private RestartBallot? _ballot;
@@ -50,6 +54,9 @@ internal sealed class RestartController
     internal string? LoadingQuote => _ui.LoadingQuote;
     internal string? RenderedQuote => _ui.RenderedQuote;
     internal bool QuoteBottomCentered => _ui.QuoteBottomCentered;
+    internal string QuoteStatus => _quoteStatus;
+    internal string AvailabilitySummary => _request != null ? "重开流程正在进行" : Unavailable() ?? "当前对局可以发起重开";
+    internal string QuickSlStatus => !_sl.Detected ? "未安装（可选依赖）" : !_sl.Supported ? "检测到未适配版本，换种停用" : _sl.IsBusy ? "兼容，正在执行" : "兼容，就绪";
     private bool IsHost => _net?.Type is NetGameType.Host or NetGameType.Singleplayer;
     private bool IsMulti => _net?.Type is NetGameType.Host or NetGameType.Client;
     private bool IsDaily => (_observedState ?? RunManager.Instance.DebugOnlyGetState())?.GameMode == GameMode.Daily;
@@ -59,13 +66,39 @@ internal sealed class RestartController
     {
         _game = game;
         _ui = new(game);
-        string assemblyDir = Path.GetDirectoryName(typeof(RestartController).Assembly.Location) ?? AppContext.BaseDirectory;
-        string quotePath = Path.Combine(assemblyDir, "SeedRestart.quotes.cfg");
-        _quotes = QuoteCatalog.Load(quotePath);
-        if (_quotes.Error == null) Log.Info($"[SeedRestart] Loaded {_quotes.Count} waiting quotes from {quotePath}.");
-        else Log.Warn("[SeedRestart] " + _quotes.Error + "; waiting screen will omit the quote.");
+        ReloadQuotes(false);
         _sl = new();
         game.GetTree().ProcessFrame += Tick;
+    }
+
+    internal void ReloadQuotes(bool showResult)
+    {
+        try
+        {
+            string path = RestartSettings.ResolveQuotePath();
+            var loaded = QuoteCatalog.Load(path);
+            if (loaded.Error != null) throw new InvalidOperationException(loaded.Error);
+            _quotes = loaded;
+            _quoteStatus = $"有效语录：{loaded.Count} 条\n来源：{path}\n重新读取成功；从下次预览或重开生效。";
+            Log.Info($"[SeedRestart] Loaded {loaded.Count} waiting quotes from {path}.");
+        }
+        catch (Exception e)
+        {
+            _quoteStatus = $"读取失败：{e.Message}\n保留此前有效语录：{_quotes.Count} 条。请修正文件后重新读取。";
+            Log.Warn("[SeedRestart] " + _quoteStatus);
+        }
+        if (showResult) RestartSettings.Message("语录文件状态", _quoteStatus);
+    }
+
+    internal void PreviewWaiting()
+    {
+        if (_request != null || _pendingRequest != null || _committed || _sl.IsBusy)
+        {
+            RestartSettings.Message("暂时无法预览", "请等待换种或快速 SL 流程完成后再预览。");
+            return;
+        }
+        _preview = true;
+        _ui.ShowPreview(RestartSettings.ShowQuotes ? _quotes.Next() : null);
     }
 
     private void Bind()
@@ -107,6 +140,7 @@ internal sealed class RestartController
             }
             bool multiplayer = _net!.Type is NetGameType.Host or NetGameType.Client;
             bool daily = IsDaily;
+            if (!multiplayer && !RestartSettings.ConfirmSingleplayer) { SendRequest(); return; }
             bool confirmed = await JmcConfirmationPopup.ShowConfirmationAsync(
                 daily ? "确认重开每日挑战" : "确认换种重开",
                 daily
@@ -131,7 +165,7 @@ internal sealed class RestartController
         if (!_sl.Supported) return "当前 QuickSL 版本尚未适配；为保留其功能，换种重开已停用";
         if (_sl.IsBusy) return "快速 SL 正在审批或加载，请完成后再请求换种";
         if (!GameCompatibility.IsSupportedMode(state.GameMode))
-            return "当前仅支持普通模式、每日挑战和 Blitz";
+            return "当前模式尚未验证兼容（支持普通、每日、Blitz、Dread）";
         if (state.Modifiers.Any(m => m.GetType().Assembly != typeof(RunState).Assembly)) return "当前自定义修正项尚未验证兼容";
         if (state.Players.Count is < 1 or > 4 || _net.Type is not (NetGameType.Singleplayer or NetGameType.Host or NetGameType.Client)) return "当前联机模式不受支持";
         if (GameCompatibility.ManagerFlag(manager, "IsChangingRooms") || _game.Transition.InTransition || _net.IsGameLoading) return "正在切换场景，请稍后重试";
@@ -149,6 +183,7 @@ internal sealed class RestartController
     private void SendRequest()
     {
         _ui.Close();
+        _preview = false;
         var reason = Unavailable();
         if (reason != null) { Notice(reason); return; }
         var message = new Envelope { Kind = MessageKind.Request, RequestId = Guid.NewGuid().ToString("N"),
@@ -161,6 +196,8 @@ internal sealed class RestartController
     {
         if (!CurrentMembers().Contains(sender) || _closed.Contains(request.RequestId)) return;
         string? reason = _request != null ? "已有另一轮重开投票" : Unavailable();
+        if (IsMulti && sender != _net!.NetId && !RestartSettings.AllowClientRequests)
+            reason = "房主已关闭客户端发起重开；请由房主发起";
         if (request.RunToken != RestartPlan.Token(RunManager.Instance.DebugOnlyGetState())) reason = "对局已改变，请重新请求";
         if (reason != null)
         {
@@ -168,10 +205,11 @@ internal sealed class RestartController
             else Notice(reason);
             return;
         }
-        _ballot = new(request.RequestId, request.RunToken, CurrentMembers(), sender, Now);
-        _request = request with { Kind = MessageKind.Ballot, Members = _ballot.Members.Order().ToArray(), Votes = [sender], Initiator = sender };
+        _ballot = new(request.RequestId, request.RunToken, CurrentMembers(), sender, Now, RestartSettings.EffectiveVoteSeconds);
+        _request = request with { Kind = MessageKind.Ballot, Members = _ballot.Members.Order().ToArray(), Votes = [sender], Initiator = sender,
+            VoteSeconds = RestartSettings.EffectiveVoteSeconds, VotingDeadlineUnixMs = _ballot.Deadline.ToUnixTimeMilliseconds() };
         _observedState = RunManager.Instance.DebugOnlyGetState();
-        _deadline = Now.AddSeconds(30);
+        _deadline = _ballot.Deadline;
         Broadcast(_request);
         Render();
     }
@@ -236,7 +274,8 @@ internal sealed class RestartController
                     {
                         if (_sl.IsBusy) { Send(e with { Kind = MessageKind.Cancel, Detail = "快速 SL 正在执行" }); return; }
                         _observedState = RunManager.Instance.DebugOnlyGetState();
-                        _deadline = Now.AddSeconds(30);
+                        if (e.VotingDeadlineUnixMs == 0) return;
+                        _deadline = DateTimeOffset.FromUnixTimeMilliseconds(e.VotingDeadlineUnixMs);
                     }
                     _request = e;
                     if (_pendingRequest?.RequestId == e.RequestId) _pendingRequest = null;
@@ -345,7 +384,13 @@ internal sealed class RestartController
             }
             if (!_committed && !ReferenceEquals(RunManager.Instance.DebugOnlyGetState(), _observedState)) { Abort("当前对局已改变"); return; }
             if (!_committed && _sl.IsBusy) { Abort("快速 SL 已开始，取消换种请求"); return; }
-            if (Now >= _deadline) { Abort(_committed ? "新局加载超时，请保留恢复文件和日志" : "换种请求超时"); return; }
+            if (Now >= _deadline)
+            {
+                Diagnostic("timeout");
+                Abort(_committed ? "新局加载超时，请保留恢复文件和日志" : _preparing
+                    ? "等待安全切换超时：" + (_waitReason ?? "等待其他玩家准备") : "投票超时，未全员同意");
+                return;
+            }
             if (IsHost && !_preparing && !_committed && _ballot!.Votes.SetEquals(_ballot.Members))
             {
                 bool daily = _observedState!.GameMode == GameMode.Daily;
@@ -384,17 +429,21 @@ internal sealed class RestartController
     {
         if (_sl.IsBusy) { Abort("快速 SL 正在执行"); return; }
         _preparing = true;
-        _currentQuote ??= _quotes.Next();
+        _currentQuote = RestartSettings.ShowQuotes ? _quotes.Next() : null;
+        _waitReason = null;
         _deadline = Now.AddSeconds(15);
         _plan = RestartPlan.Create(_observedState!, _request!.Seed, _request.Acts, IsMulti);
+        Diagnostic("preparing");
     }
 
     private void TryReady()
     {
         var manager = RunManager.Instance;
         var action = manager.ActionExecutor.CurrentlyRunningAction;
-        if (GameCompatibility.ManagerFlag(manager, "IsChangingRooms") || _game.Transition.InTransition ||
-            (action != null && action.State is not (GameActionState.GatheringPlayerChoice or GameActionState.Finished or GameActionState.Canceled))) return;
+        if (GameCompatibility.ManagerFlag(manager, "IsChangingRooms") || _game.Transition.InTransition)
+        { WaitFor("场景切换尚未结束"); return; }
+        if (action != null && action.State is not (GameActionState.GatheringPlayerChoice or GameActionState.Finished or GameActionState.Canceled))
+        { WaitFor($"动作 {action.GetType().Name} 尚未完成（{action.State}）"); return; }
         if (!_ownsPause)
         {
             _actionWasPaused = manager.ActionExecutor.IsPaused;
@@ -404,15 +453,18 @@ internal sealed class RestartController
             _ownsPause = true;
         }
         if (RestartPlan.Token(manager.DebugOnlyGetState()) != _request!.RunToken) { Abort("开局配置已改变"); return; }
-        if (SaveManager.Instance.CurrentRunSaveTask is { IsCompleted: false }) return;
+        if (SaveManager.Instance.CurrentRunSaveTask is { IsCompleted: false }) { WaitFor("自动存档尚未完成"); return; }
+        _waitReason = null;
         _recovery = RestartPlan.WriteRecovery(IsMulti, _net!.NetId, _request.RequestId);
         _readySent = true;
+        Diagnostic("ready");
         _dropNative = true;
         if (IsHost) _ballot!.Ready(_request.RequestId, _net.NetId, Now); else Send(Message(MessageKind.Ready));
     }
 
     private void CommitLocal()
     {
+        Diagnostic("commit");
         _committed = true;
         _deadline = Now.AddSeconds(60);
         _setupStarted = true;
@@ -430,6 +482,7 @@ internal sealed class RestartController
             // OnEnded(false) synchronously updates progress, creates run history and deletes
             // the old autosave before the fresh seed is installed.
             GameCompatibility.EndRunAsLoss(manager);
+            GameCompatibility.PrepareDreadRotation(_plan!.NewState, _net.NetId, IsMulti);
             // Native CleanUp does not dispose these services in v0.113.1. They would
             // otherwise leave old-run listeners on a connection that is being reused.
             GameCompatibility.DisposeSynchronizerIfPresent(manager, "MerchantSynchronizer");
@@ -564,6 +617,7 @@ internal sealed class RestartController
         _votePromptRequest = null;
         _recovery = null;
         _currentQuote = null;
+        _waitReason = null;
         _observedState = RunManager.Instance.DebugOnlyGetState();
     }
 
@@ -576,6 +630,7 @@ internal sealed class RestartController
 
     public void OnQuickSlRequested()
     {
+        if (_preview) { _ui.Close(); _preview = false; }
         if (_pendingRequest != null)
         {
             Send(_pendingRequest with { Kind = MessageKind.Cancel, Detail = "快速 SL 已开始，取消换种请求" });
@@ -585,6 +640,25 @@ internal sealed class RestartController
         if (_request != null && !_committed) Abort("快速 SL 已开始，取消换种请求");
     }
     public void NotifyBusySl() => Log.Info("[SeedRestart] 新局正在切换，请加载完成后再使用快速 SL。");
+    private void WaitFor(string reason)
+    {
+        bool changed = _waitReason != reason;
+        _waitReason = reason;
+        if (changed || Now - _lastDiagnostic >= TimeSpan.FromSeconds(5)) Diagnostic("waiting");
+    }
+
+    private void Diagnostic(string stage)
+    {
+        if (!RestartSettings.DiagnosticLogging) return;
+        _lastDiagnostic = Now;
+        var manager = RunManager.Instance;
+        var action = manager.ActionExecutor?.CurrentlyRunningAction;
+        Log.Info($"[SeedRestart.Diagnostic] stage={stage} net={_net?.Type} committed={_committed} ready={_readySent} " +
+            $"action={action?.GetType().FullName} actionState={action?.State} actionPaused={manager.ActionExecutor?.IsPaused} " +
+            $"combatPaused={CombatManager.Instance.IsPaused} transition={_game.Transition.InTransition} " +
+            $"changingRooms={GameCompatibility.ManagerFlag(manager, "IsChangingRooms")} " +
+            $"saveTask={SaveManager.Instance.CurrentRunSaveTask?.Status} reason={_waitReason}");
+    }
     private void Notice(string text) => _ui.Show("notice:" + text, text, ("知道了", _ui.Close));
     private void Error(Exception e)
     {

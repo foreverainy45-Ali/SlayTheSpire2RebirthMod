@@ -75,4 +75,15 @@ Check(releaseQuotes.Quotes.Contains("我说删牌大于一切有没有懂的") &
       !releaseQuotes.Quotes.Contains("删牌大于一切") &&
       !releaseQuotes.Quotes.Contains("双飞身踢打无实体天罚是对的"),
     "release quote config contains the approved rewrites");
+foreach (int duration in new[] { 30, 60, 90 })
+{
+    var timed = new RestartBallot("timed", "token", [1, 2], 1, now, duration);
+    Check(timed.Deadline == now.AddSeconds(duration), $"host vote duration {duration}s frozen at creation");
+    Check(timed.Vote("timed", 2, true, now.AddSeconds(duration - 1)), $"vote valid before {duration}s deadline");
+    Check(!timed.BeginPrepare("new", "old", now.AddSeconds(duration)), $"late prepare rejected at {duration}s deadline");
+}
+bool invalidDurationRejected = false;
+try { _ = new RestartBallot("timed", "token", [1], 1, now, 0); }
+catch (ArgumentOutOfRangeException) { invalidDurationRejected = true; }
+Check(invalidDurationRejected, "invalid vote duration rejected");
 Console.WriteLine($"{passed} checks passed.");

@@ -43,6 +43,12 @@ internal sealed class RestartUi
 
     // Reuse the game's popup scene and fonts; the mod ships no PCK or copied game assets.
     public RestartUi(Node owner) => _owner = owner;
+    public void ShowPreview(string? quote)
+    {
+        Close();
+        CreatePersistentVotePopup("preview", "正在加载新局资源…（仅预览）", "关闭预览", Close);
+        _quoteLabel = CreateQuoteLabel(_loadingPanel!, quote);
+    }
     public void Show(string key, string text, params (string Label, Action Action)[] actions)
     {
         CloseLoadingPopup();

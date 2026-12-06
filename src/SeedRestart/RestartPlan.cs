@@ -14,7 +14,7 @@ using MegaCrit.Sts2.Core.Unlocks;
 namespace SeedRestart;
 
 internal sealed record LobbyPlayerSnapshot(ulong Id, int SlotId, CharacterModel Character,
-    SerializableUnlockState UnlockState, int Ascension);
+    SerializableUnlockState UnlockState, int Ascension, bool IsRotatingDread);
 
 internal sealed record RestartPlan(RunState OldState, RunState NewState, List<LobbyPlayerSnapshot> LobbyPlayers,
     bool ShouldSave, DateTimeOffset? DailyTime)
@@ -23,7 +23,7 @@ internal sealed record RestartPlan(RunState OldState, RunState NewState, List<Lo
     {
         if (state == null) return "";
         var config = string.Join("|", state.Rng.StringSeed, state.GameMode, GameCompatibility.IsCustomGame(state), state.AscensionLevel,
-            string.Join(";", state.Players.Select(p => $"{p.NetId}:{p.Character.Id}")),
+            string.Join(";", state.Players.Select(p => $"{p.NetId}:{p.Character.Id}:{GameCompatibility.IsRotatingDread(p)}")),
             JsonSerializer.Serialize(state.Modifiers.Select(m => m.ToSerializable()).ToList()));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config)));
     }
@@ -57,12 +57,14 @@ internal sealed record RestartPlan(RunState OldState, RunState NewState, List<Lo
         var officialUnlocks = GameCompatibility.UsesNativeSingleplayerStart ? GameCompatibility.GenerateOfficialUnlockState() : null;
         var players = old.Players.Select(p => Player.CreateForNewRun(ModelDb.GetById<CharacterModel>(p.Character.Id),
             officialUnlocks ?? p.UnlockState, p.NetId)).ToList();
+        for (int i = 0; i < players.Count; i++) GameCompatibility.CopyDreadPlayerFlag(old.Players[i], players[i]);
         var actModels = acts.Select(id => ModelDb.GetById<ActModel>(ModelId.Deserialize(id)).ToMutable()).ToList();
         var modifiers = old.Modifiers.Select(m => ModifierModel.FromSerializable(m.ToSerializable())).ToList();
         var state = GameCompatibility.CreateRunState(players, actModels, modifiers, old.GameMode,
             GameCompatibility.IsCustomGame(old), old.AscensionLevel, seed, multiplayer);
         var lobby = old.Players.Select((p, i) => new LobbyPlayerSnapshot(p.NetId, i,
-            ModelDb.GetById<CharacterModel>(p.Character.Id), p.UnlockState.ToSerializable(), old.AscensionLevel)).ToList();
+            ModelDb.GetById<CharacterModel>(p.Character.Id), p.UnlockState.ToSerializable(), old.AscensionLevel,
+            GameCompatibility.IsRotatingDread(p))).ToList();
         return new(old, state, lobby, RunManager.Instance.ShouldSave, dailyTime);
     }
 

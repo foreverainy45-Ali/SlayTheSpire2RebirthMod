@@ -128,6 +128,7 @@ internal static class GameCompatibility
             SetField(playerType, player, "maxMultiplayerAscensionUnlocked", snapshot.Ascension, false);
             SetField(playerType, player, "maxStandardAscension", snapshot.Ascension, false);
             SetField(playerType, player, "maxBlitzAscension", snapshot.Ascension, false);
+            SetField(playerType, player, "isRotatingDread", snapshot.IsRotatingDread, false);
             players.Add(player);
         }
         return hidden;
@@ -196,7 +197,31 @@ internal static class GameCompatibility
             foreach (ulong id in host.NetHost.ConnectedPeerIds) yield return id;
     }
 
-    public static bool IsSupportedMode(GameMode mode) => mode.ToString() is "Standard" or "Daily" or "Blitz";
+    public static bool IsSupportedMode(GameMode mode) => mode.ToString() is "Standard" or "Daily" or "Blitz" or "Dread";
+
+    internal static bool IsRotatingDread(Player player) =>
+        (bool?)AccessTools.Property(player.ExtraFields.GetType(), "IsPlayingRotatingCharacter")?.GetValue(player.ExtraFields) ?? false;
+
+    internal static void CopyDreadPlayerFlag(Player source, Player target)
+    {
+        var property = AccessTools.Property(target.ExtraFields.GetType(), "IsPlayingRotatingCharacter");
+        property?.SetValue(target.ExtraFields, IsRotatingDread(source));
+    }
+
+    internal static void PrepareDreadRotation(RunState state, ulong localId, bool multiplayer)
+    {
+        if (state.GameMode.ToString() != "Dread") return;
+        var player = state.Players.Single(p => p.NetId == localId);
+        if (!IsRotatingDread(player)) return;
+        // OnEnded(false) resets the native rotation streak. Anchor the new sequence at
+        // the retained actual character, just as the native "begin rotation" control does.
+        var progress = SaveManager.Instance.Progress;
+        string name = multiplayer ? "CurrentMultiplayerDreadStartingCharacterForRotation" : "CurrentSingleplayerDreadStartingCharacterForRotation";
+        var property = AccessTools.Property(progress.GetType(), name)
+            ?? throw new MissingMemberException(progress.GetType().FullName, name);
+        property.SetValue(progress, player.Character.Id);
+        SaveManager.Instance.SaveProgressFile();
+    }
 
     public static RunState CreateRunState(IReadOnlyList<Player> players, IReadOnlyList<ActModel> acts,
         IReadOnlyList<ModifierModel> modifiers, GameMode mode, bool isCustom, int ascension, string seed, bool multiplayer)

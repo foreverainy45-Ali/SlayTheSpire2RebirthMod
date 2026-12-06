@@ -1,6 +1,6 @@
 param(
     [ValidateSet('single','host','client','client2','client3')][string]$Mode='single',
-    [ValidateSet('Standard','Daily','Blitz')][string]$GameMode='Standard',
+    [ValidateSet('Standard','Daily','Blitz','Dread')][string]$GameMode='Standard',
     [switch]$Windowed,
     [switch]$Official,
     [ValidateRange(2,4)][int]$Players=2,
@@ -24,7 +24,7 @@ $env:SEEDRESTART_PROBE_GAME_MODE=$GameMode
 $argsList=@('--force-steam=off','--audio-driver','Dummy','--log-file',(Join-Path $probe 'godot.log'))
 if (!$Windowed) { $argsList+= '--headless' }
 if ($Mode -eq 'host') {
-    $hostMode=switch($GameMode){'Daily'{'host_daily'} 'Blitz'{'host_blitz'} default{'host_standard'}}
+    $hostMode=switch($GameMode){'Daily'{'host_daily'} 'Blitz'{'host_blitz'} 'Dread'{'host_dread'} default{'host_standard'}}
     $argsList+=@('--fastmp',$hostMode,'--clientId','1')
 }
 if ($Mode.StartsWith('client')) {
