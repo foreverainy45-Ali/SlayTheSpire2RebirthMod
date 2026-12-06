@@ -3,7 +3,7 @@
   "name": "快速换种重开 / Seed Restart",
   "author": "Foreverain",
   "version": "0.6.0",
-  "description": "失败结算后快速重开；支持普通、每日与Blitz，并提供原生加载提示和可配置农神语录。",
+  "description": "失败结算后快速重开；支持普通、每日、Blitz与Dread，提供原生加载提示、注册设置页及可配置语录。",
   "has_pck": false,
   "has_dll": true,
   "affects_gameplay": true,

@@ -4,7 +4,7 @@ param(
     [switch]$Windowed,
     [switch]$Official,
     [ValidateRange(2,4)][int]$Players=2,
-    [ValidatePattern('^[A-Za-z0-9]+$')][string]$Cohort
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*$')][string]$Cohort
 )
 $ErrorActionPreference='Stop'
 $workspace=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

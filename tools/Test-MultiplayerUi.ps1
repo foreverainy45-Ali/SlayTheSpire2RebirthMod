@@ -1,11 +1,13 @@
 param(
     [ValidateRange(1,10)][int]$Count=2,
-    [ValidateSet('Standard','Daily','Blitz')][string]$GameMode='Standard'
+    [ValidateSet('Standard','Daily','Blitz')][string]$GameMode='Standard',
+    [ValidatePattern('^[A-Za-z0-9]+$')][string]$Cohort
 )
 $ErrorActionPreference='Stop'
 $probe=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\.work\probe'))
+$testPrefix=if($Cohort){"$Cohort-"}else{''}
 function Read-State([string]$Mode) {
-    try { return Get-Content -LiteralPath (Join-Path $probe "$Mode\state.json") -Raw | ConvertFrom-Json } catch { return $null }
+    try { return Get-Content -LiteralPath (Join-Path $probe "$testPrefix$Mode\state.json") -Raw | ConvertFrom-Json } catch { return $null }
 }
 function Await-Pair([scriptblock]$Condition,[int]$Seconds=70) {
     $deadline=[DateTimeOffset]::UtcNow.AddSeconds($Seconds)
@@ -18,7 +20,8 @@ function Await-Pair([scriptblock]$Condition,[int]$Seconds=70) {
     throw 'Multiplayer UI test timed out'
 }
 function Command([string]$Mode,[string]$Operation) {
-    & (Join-Path $PSScriptRoot 'Invoke-Probe.ps1') -Mode $Mode -Operation $Operation | Out-Host
+    $options=@{};if($Cohort){$options.Cohort=$Cohort}
+    & (Join-Path $PSScriptRoot 'Invoke-Probe.ps1') -Mode $Mode -Operation $Operation @options | Out-Host
 }
 function Read-LatestHistory([string]$UserDir) {
     $file=Get-ChildItem -LiteralPath $UserDir -Recurse -Filter *.run | Where-Object Length -gt 0 |

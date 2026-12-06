@@ -1,10 +1,12 @@
 param(
     [ValidateSet('Standard','Daily','Blitz')][string]$GameMode,
     [ValidateRange(1,10)][int]$Count=2,
-    [switch]$SkipQuickSl
+    [switch]$SkipQuickSl,
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*$')][string]$Cohort
 )
 $ErrorActionPreference='Stop'
 $directory=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\.work\probe\single'))
+if($Cohort){$directory=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.work\probe\$Cohort-single"))}
 function Read-State {
     try { return Get-Content -LiteralPath (Join-Path $directory 'state.json') -Raw | ConvertFrom-Json } catch { return $null }
 }
@@ -19,7 +21,8 @@ function Await-State([scriptblock]$Condition, [int]$Seconds=50) {
     throw "$GameMode runtime UI test timed out"
 }
 function Send([string]$Operation) {
-    & (Join-Path $PSScriptRoot 'Invoke-Probe.ps1') -Mode single -Operation $Operation | Out-Host
+    $options=@{};if($Cohort){$options.Cohort=$Cohort}
+    & (Join-Path $PSScriptRoot 'Invoke-Probe.ps1') -Mode single -Operation $Operation @options | Out-Host
 }
 function Read-LatestHistory([string]$UserDir) {
     $file=Get-ChildItem -LiteralPath $UserDir -Recurse -Filter *.run | Where-Object Length -gt 0 |

@@ -1,11 +1,13 @@
 param(
     [int]$Count=10,
-    [ValidateSet('Standard','Daily','Blitz')][string]$GameMode='Standard'
+    [ValidateSet('Standard','Daily','Blitz')][string]$GameMode='Standard',
+    [ValidatePattern('^[A-Za-z0-9]+$')][string]$Cohort
 )
 $ErrorActionPreference='Stop'
 $probe=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\.work\probe'))
+$testPrefix=if($Cohort){"$Cohort-"}else{''}
 function Read-State([string]$Mode) {
-    try { return Get-Content -LiteralPath (Join-Path $probe "$Mode\state.json") -Raw | ConvertFrom-Json } catch { return $null }
+    try { return Get-Content -LiteralPath (Join-Path $probe "$testPrefix$Mode\state.json") -Raw | ConvertFrom-Json } catch { return $null }
 }
 function Await-Pair([scriptblock]$Condition,[int]$Seconds=65) {
     $deadline=[DateTimeOffset]::UtcNow.AddSeconds($Seconds)
@@ -18,7 +20,8 @@ function Await-Pair([scriptblock]$Condition,[int]$Seconds=65) {
     throw 'Multiplayer test timed out'
 }
 function Send-Command([string]$Mode,[string]$Operation) {
-    & (Join-Path $PSScriptRoot 'Invoke-Probe.ps1') -Mode $Mode -Operation $Operation | Out-Host
+    $options=@{};if($Cohort){$options.Cohort=$Cohort}
+    & (Join-Path $PSScriptRoot 'Invoke-Probe.ps1') -Mode $Mode -Operation $Operation @options | Out-Host
 }
 $cutoff=[DateTimeOffset]::UtcNow.AddSeconds(-15)
 $pair=Await-Pair {param($h,$c) ([DateTimeOffset]$h.time) -gt $cutoff -and ([DateTimeOffset]$c.time) -gt $cutoff -and $h.seed -and $h.seed -eq $c.seed -and $h.room -eq 'EventRoom' -and $c.room -eq 'EventRoom' -and $h.gameMode -eq $GameMode -and $c.gameMode -eq $GameMode -and !$h.isChangingRooms -and !$c.isChangingRooms -and !$h.committed -and !$c.committed -and !$h.slBusy -and !$c.slBusy}
@@ -45,7 +48,7 @@ for($round=1;$round -le $Count;$round++) {
     if(!$pair[0].connected -or !$pair[1].connected -or $pair[0].netIdentity -ne $hostIdentity -or $pair[1].netIdentity -ne $clientIdentity){throw 'Original network service was not preserved'}
     foreach($state in $pair){if((ConvertTo-Json -InputObject $state.players -Compress) -ne $roles){throw 'Player/role mapping changed'}}
     $seed=$pair[0].seed
-    $hostLog=Join-Path $probe 'host\stdout.log'
+    $hostLog=Join-Path $probe "$($testPrefix)host\stdout.log"
     $previousCompletions=@(Select-String -LiteralPath $hostLog -Pattern '多人快速 SL 完成|多人快速 SL：完成|多人快速 SL.*完成').Count
     Send-Command $initiator sl
     # Test-build-only confirmation provider returns true; original QuickSL request/vote/load protocol still runs.
