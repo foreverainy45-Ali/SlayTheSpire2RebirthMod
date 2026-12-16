@@ -1,33 +1,42 @@
-$ErrorActionPreference='Stop'
-$workspace=[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$root=(Resolve-Path -LiteralPath 'I:\ModUploader-win-x64').Path
-if($root -ne 'I:\ModUploader-win-x64'){throw 'Unexpected uploader root'}
-$source=[System.IO.Path]::GetFullPath((Join-Path $root 'NewModWorkspace'))
-$destination=[System.IO.Path]::GetFullPath((Join-Path $root 'SeedRestartWorkshop'))
-if($source -ne 'I:\ModUploader-win-x64\NewModWorkspace' -or $destination -ne 'I:\ModUploader-win-x64\SeedRestartWorkshop'){throw 'Unexpected rename targets'}
-foreach($path in @($root,$source)){
-    if((Get-Item -LiteralPath $path).Attributes -band [System.IO.FileAttributes]::ReparsePoint){throw 'Do not rename a redirected workspace'}
+# Stage a release into the existing Steam item. Upload is a separate step.
+$ErrorActionPreference = 'Stop'
+$workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$destination = 'I:\ModUploader-win-x64\SeedRestartWorkshop'
+$content = Join-Path $destination 'content'
+$package = Join-Path $workspace 'dist\SeedRestart'
+$metadata = Join-Path $workspace 'publishing\workshop.json'
+$publish = Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
+if ($publish.visibility -ne 'public') { throw 'Expected a public Workshop release' }
+if ((Get-Content -LiteralPath (Join-Path $destination 'mod_id.txt') -Raw).Trim() -ne '3840381989') {
+    throw 'Unexpected Workshop item'
 }
-if(Test-Path -LiteralPath $destination){throw 'Destination exists; refusing to merge workspaces'}
-if(Test-Path -LiteralPath (Join-Path $source 'mod_id.txt')){throw 'Existing Workshop item; inspect before renaming'}
-if(!(Test-Path -LiteralPath (Join-Path $workspace 'assets\workshop\rebirth-cover.png'))){throw 'Cover is not ready'}
-$publish=Get-Content -LiteralPath (Join-Path $workspace 'publishing\workshop.json') -Raw | ConvertFrom-Json
-if($publish.visibility -ne 'private'){throw 'Preparation must keep Workshop visibility private'}
-Rename-Item -LiteralPath $source -NewName 'SeedRestartWorkshop'
-$backup=Join-Path $destination '_template-backup'
-New-Item -ItemType Directory -Path (Join-Path $backup 'content') -Force | Out-Null
-foreach($relative in @('image.png','workshop.json','README.md','content\README.md')){
-    $file=Join-Path $destination $relative
-    if(Test-Path -LiteralPath $file){Copy-Item -LiteralPath $file -Destination (Join-Path $backup $relative)}
+foreach ($dir in @((Split-Path $destination), $destination, $content)) {
+    if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Redirected path: $dir" }
 }
-Copy-Item -LiteralPath (Join-Path $workspace 'publishing\workshop.json') -Destination (Join-Path $destination 'workshop.json') -Force
-Copy-Item -LiteralPath (Join-Path $workspace 'publishing\README.md') -Destination (Join-Path $destination 'README.md') -Force
-Copy-Item -LiteralPath (Join-Path $workspace 'assets\workshop\rebirth-cover.png') -Destination (Join-Path $destination 'image.png') -Force
-foreach($file in Get-ChildItem -LiteralPath (Join-Path $workspace 'dist\SeedRestart') -Force){
-    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination 'content') -Recurse -Force
+if (Get-ChildItem -LiteralPath $destination -Force -Recurse -Attributes ReparsePoint) { throw 'Redirected staging file' }
+$manifest = Get-Content -LiteralPath (Join-Path $package 'SeedRestart.json') -Raw | ConvertFrom-Json
+if ($manifest.dependencies.Count -ne 1 -or $manifest.dependencies[0].id -ne 'JmcModLib' -or
+    $publish.dependencies.Count -ne 1 -or $publish.dependencies[0] -ne 3747526103) { throw 'Check required dependencies' }
+$dll = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $package 'SeedRestart.dll')))
+if ($dll.GetType('SeedRestart.RuntimeProbe') -or $dll.GetName().Version.ToString(3) -ne $manifest.version) {
+    throw 'Unexpected build or version'
 }
-$actual=(Get-FileHash -LiteralPath (Join-Path $destination 'content\SeedRestart.dll') -Algorithm SHA256).Hash
-$expected=(Get-FileHash -LiteralPath (Join-Path $workspace 'dist\SeedRestart\SeedRestart.dll') -Algorithm SHA256).Hash
-if($actual -ne $expected){throw 'Packaged DLL verification failed'}
-Write-Output "Prepared: $destination; visibility=private; DLL hash verified. No upload performed."
-Get-ChildItem -LiteralPath $destination -Recurse -File | Select-Object FullName,Length
+$files = @('SeedRestart.dll','SeedRestart.json','SeedRestart.quotes.cfg','README.md','docs\验证记录.md')
+foreach ($file in Get-ChildItem -LiteralPath $content -Recurse -File -Force) {
+    if ([IO.Path]::GetRelativePath($content,$file.FullName) -notin $files) { throw "Unexpected upload file: $file" }
+}
+$copies = @{
+    'workshop.json' = $metadata
+    'README.md' = Join-Path $workspace 'publishing\README.md'
+    'image.png' = Join-Path $workspace 'assets\workshop\rebirth-cover.png'
+}
+foreach ($name in $files) { $copies["content\$name"] = Join-Path $package $name }
+New-Item -ItemType Directory -Path (Join-Path $content 'docs') -Force | Out-Null
+foreach ($entry in $copies.GetEnumerator()) {
+    $target = Join-Path $destination $entry.Key
+    Copy-Item -LiteralPath $entry.Value -Destination $target -Force
+    if ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $entry.Value).Hash) {
+        throw "Copy verification failed: $target"
+    }
+}
+Write-Output "Staged v$($manifest.version) for 3840381989 ($($publish.visibility)). Files verified. No upload performed."

@@ -56,7 +56,8 @@ internal sealed class RestartController
     internal bool QuoteBottomCentered => _ui.QuoteBottomCentered;
     internal string QuoteStatus => _quoteStatus;
     internal string AvailabilitySummary => _request != null ? "重开流程正在进行" : Unavailable() ?? "当前对局可以发起重开";
-    internal string QuickSlStatus => !_sl.Detected ? "未安装（可选依赖）" : !_sl.Supported ? "检测到未适配版本，换种停用" : _sl.IsBusy ? "兼容，正在执行" : "兼容，就绪";
+    internal string QuickSlStatus => !_sl.Detected ? "未安装（可选依赖）" : !_sl.Supported
+        ? $"接口检查失败，换种已停用：{_sl.Failure}" : _sl.IsBusy ? "兼容，正在执行" : "兼容，就绪";
     private bool IsHost => _net?.Type is NetGameType.Host or NetGameType.Singleplayer;
     private bool IsMulti => _net?.Type is NetGameType.Host or NetGameType.Client;
     private bool IsDaily => (_observedState ?? RunManager.Instance.DebugOnlyGetState())?.GameMode == GameMode.Daily;
@@ -162,8 +163,8 @@ internal sealed class RestartController
         var manager = RunManager.Instance;
         var state = manager.DebugOnlyGetState();
         if (state == null || GameCompatibility.ManagerFlag(manager, "HasRunEnded") || manager.IsCleaningUp || _net == null) return "当前不在可重开的对局中";
-        if (!_sl.Supported) return "当前 QuickSL 版本尚未适配；为保留其功能，换种重开已停用";
-        if (_sl.IsBusy) return "快速 SL 正在审批或加载，请完成后再请求换种";
+        if (_sl.IsBusy) return _sl.Supported ? "快速 SL 正在审批或加载，请完成后再请求换种"
+            : "无法安全判断 QuickSL 状态，换种重开已停用。请在模组设置中查看兼容状态。";
         if (!GameCompatibility.IsSupportedMode(state.GameMode))
             return "当前模式尚未验证兼容（支持普通、每日、Blitz、Dread）";
         if (state.Modifiers.Any(m => m.GetType().Assembly != typeof(RunState).Assembly)) return "当前自定义修正项尚未验证兼容";

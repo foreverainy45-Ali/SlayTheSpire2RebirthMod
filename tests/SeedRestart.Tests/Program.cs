@@ -1,3 +1,5 @@
+using QuickSL.Core;
+using SeedRestart;
 using SeedRestart.Core;
 
 var now = DateTimeOffset.Parse("2026-11-15T12:00:00Z");
@@ -86,4 +88,30 @@ bool invalidDurationRejected = false;
 try { _ = new RestartBallot("timed", "token", [1], 1, now, 0); }
 catch (ArgumentOutOfRangeException) { invalidDurationRejected = true; }
 Check(invalidDurationRejected, "invalid vote duration rejected");
+
+var controller = MultiplayerQuickSlCoordinator.Controller;
+var fixture = typeof(QuickSlService).Assembly;
+controller.State = new VoteState();
+var basicApi = new QuickSlApi(fixture);
+Check(basicApi.Entries.Count == 3 && !basicApi.IsBusy(), "QuickSL without separate save transfer is supported");
+QuickSlService.RunLock.Wait();
+Check(basicApi.IsBusy(), "QuickSL singleplayer lock prevents restart");
+QuickSlService.RunLock.Release();
+controller.State = new VoteState { ActiveClientRequestId = 0 };
+Check(basicApi.IsBusy(), "QuickSL reads current state even after replacement and treats request zero as active");
+var transfer = new TransferState();
+controller.State = transfer;
+var transferApi = new QuickSlApi(fixture);
+foreach (var property in typeof(TransferState).GetProperties())
+{
+    property.SetValue(transfer, 1u);
+    Check(transferApi.IsBusy(), $"QuickSL blocks restart during {property.Name}");
+    property.SetValue(transfer, null);
+}
+Check(!transferApi.IsBusy(), "QuickSL releases restart after transfer");
+controller.State = new { HostInitiateState = (object?)null };
+bool missingStateRejected = false;
+try { _ = new QuickSlApi(fixture); }
+catch (MissingMemberException e) { missingStateRejected = e.Message.Contains("HostVoteState"); }
+Check(missingStateRejected, "QuickSL missing vote state cannot be mistaken for idle");
 Console.WriteLine($"{passed} checks passed.");

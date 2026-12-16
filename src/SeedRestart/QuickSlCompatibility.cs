@@ -1,56 +1,54 @@
-using System.Reflection;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Logging;
 
 namespace SeedRestart;
 
 /// <summary>Optional, read-only state inspection and a scoped entry guard. No dependency on QuickSL.</summary>
 internal sealed class QuickSlCompatibility
 {
-    private static readonly BindingFlags Flags = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-    private readonly Type? _service;
-    private readonly object? _controller;
-    public bool Supported { get; }
-    public bool Detected => _service != null;
+    private readonly QuickSlApi? _api;
+    public bool Detected { get; }
+    public string? Failure { get; private set; }
+    public bool Supported => Failure == null;
 
     public QuickSlCompatibility()
     {
         var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "QuickSL");
-        if (assembly is null) { Supported = true; return; }
-        _service = assembly.GetType("QuickSL.Core.QuickSlService");
-        var coordinator = assembly.GetType("QuickSL.Core.MultiplayerQuickSlCoordinator");
-        _controller = coordinator?.GetField("Controller", Flags)?.GetValue(null);
-        var lockField = _service?.GetField("RunLock", Flags);
-        var state = ReadState();
-        Supported = assembly.GetName().Version == new Version(1, 9, 0, 0) &&
-            lockField?.GetValue(null) is SemaphoreSlim && state != null;
-        if (!Supported) return;
-        foreach (var name in new[] { "RequestQuickSlAsync", "RunQuickSlAsync", "RunSinglePlayerQuickSlAsync" })
+        if (assembly == null) return;
+        Detected = true;
+        try
         {
-            var method = _service!.GetMethod(name, Flags);
-            if (method?.ReturnType != typeof(Task)) { Supported = false; return; }
+            _api = new QuickSlApi(assembly);
+            var prefix = AccessTools.Method(typeof(QuickSlCompatibility), nameof(BeforeQuickSl));
+            try
+            {
+                foreach (var entry in _api.Entries)
+                    ModEntry.Harmony.Patch(entry, prefix: new HarmonyMethod(prefix));
+            }
+            catch
+            {
+                foreach (var entry in _api.Entries)
+                    ModEntry.Harmony.Unpatch(entry, prefix);
+                throw;
+            }
+            Log.Info($"[SeedRestart] QuickSL {assembly.GetName().Version} compatibility checks passed.");
         }
-        foreach (var name in new[] { "RequestQuickSlAsync", "RunQuickSlAsync", "RunSinglePlayerQuickSlAsync" })
-            ModEntry.Harmony.Patch(_service!.GetMethod(name, Flags),
-                prefix: new HarmonyMethod(typeof(QuickSlCompatibility), nameof(BeforeQuickSl)));
+        catch (Exception e) { Disable(e); }
     }
 
-    private object? ReadState() => _controller?.GetType().GetProperty("State", Flags)?.GetValue(_controller);
+    private void Disable(Exception e)
+    {
+        Failure = e.GetBaseException().Message;
+        Log.Warn($"[SeedRestart] QuickSL compatibility check failed, restart disabled: {e}");
+    }
 
     public bool IsBusy
     {
         get
         {
-            if (_service is null) return false;
             if (!Supported) return true;
-            try
-            {
-                if (_service.GetField("RunLock", Flags)?.GetValue(null) is SemaphoreSlim gate && gate.CurrentCount == 0) return true;
-                var state = ReadState() ?? throw new InvalidOperationException("QuickSL state unavailable");
-                return new[] { "HostInitiateState", "HostVoteState", "HostLoadBarrierState", "HostSetupBarrierState",
-                    "ClientLoadBarrierState", "ClientRunBeginBarrierState", "ClientInitiateState", "ActiveClientRequestId" }
-                    .Any(name => state.GetType().GetProperty(name, Flags)?.GetValue(state) != null);
-            }
-            catch { return true; }
+            try { return _api?.IsBusy() ?? false; }
+            catch (Exception e) { Disable(e); return true; }
         }
     }
 

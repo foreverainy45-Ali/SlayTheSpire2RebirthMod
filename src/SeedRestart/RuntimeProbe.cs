@@ -222,9 +222,8 @@ internal static class RuntimeProbe
                         .Any(e => e.Key == "seed_restart.pause_menu.rebirth"),
                     popupOpen = NModalContainer.Instance?.OpenModal != null,
                     popupAvailable = JmcConfirmationPopup.IsAvailable,
-                    losses = localPlayer == null ? (long?)null : SaveManager.Instance.Progress
-                        .GetStatsForCharacter(localPlayer.Character.Id)?.TotalLosses,
-                    runs = SaveManager.Instance.Progress.NumberOfRuns,
+                    losses = ReadLosses(localPlayer),
+                    runs = ReadRuns(),
                     historyFiles = Directory.GetFiles(OS.GetUserDataDir(), "*.run", SearchOption.AllDirectories).Length
                 };
                 File.WriteAllText(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(status, new JsonSerializerOptions { WriteIndented = true }));
@@ -259,6 +258,23 @@ internal static class RuntimeProbe
             ? [first, true, ActModel.GetDefaultList(), Array.Empty<ModifierModel>(), seed, mode, false, ascension, dailyTime]
             : [first, true, ActModel.GetDefaultList(), Array.Empty<ModifierModel>(), seed, mode, ascension, dailyTime];
         await (Task)method.Invoke(game, args)!;
+    }
+
+    // v0.115 splits character statistics by mode and exposes aggregate progress methods.
+    private static object? ReadLosses(Player? player)
+    {
+        var progress = SaveManager.Instance.Progress;
+        if (progress.GetType().GetMethod("GetTotalNumberOfLosses", Type.EmptyTypes) is { } total)
+            return total.Invoke(progress, null);
+        var stats = player == null ? null : progress.GetStatsForCharacter(player.Character.Id);
+        return stats?.GetType().GetProperty("TotalLosses")!.GetValue(stats);
+    }
+
+    private static object? ReadRuns()
+    {
+        var progress = SaveManager.Instance.Progress;
+        return progress.GetType().GetMethod("GetTotalNumberOfRuns", Type.EmptyTypes)?.Invoke(progress, null)
+            ?? progress.GetType().GetProperty("NumberOfRuns")!.GetValue(progress);
     }
 
     private static object? ReadDreadStreak(Player? player, bool singleplayer)

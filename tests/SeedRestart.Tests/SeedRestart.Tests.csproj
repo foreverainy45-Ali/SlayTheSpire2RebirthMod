@@ -6,4 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/SeedRestart.Core/SeedRestart.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/SeedRestart/QuickSlApi.cs" Link="QuickSlApi.cs" />
+  </ItemGroup>
 </Project>

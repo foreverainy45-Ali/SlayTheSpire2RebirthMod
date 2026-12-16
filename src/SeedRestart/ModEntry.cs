@@ -14,7 +14,7 @@ namespace SeedRestart;
 [ModInitializer(nameof(Initialize))]
 public static class ModEntry
 {
-    internal const string Version = "0.6.0";
+    internal const string Version = "0.6.1";
     internal static string CompatibilityStatus = "尚未检查";
     private static bool _compatible;
     internal static readonly Harmony Harmony = new("Foreverain.SeedRestart");
