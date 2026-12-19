@@ -10,3 +10,8 @@ dist/
 .idea/
 .vscode/
 TestResults/
+
+# Machine-local configuration and notes
+/AGENTS.local.md
+/mise.local.toml
+/.mise.local.toml
