@@ -114,4 +114,19 @@ bool missingStateRejected = false;
 try { _ = new QuickSlApi(fixture); }
 catch (MissingMemberException e) { missingStateRejected = e.Message.Contains("HostVoteState"); }
 Check(missingStateRejected, "QuickSL missing vote state cannot be mistaken for idle");
+Check(EnglishText.Translate("换种重开") == "Rebirth", "English pause button uses Rebirth");
+Check(EnglishText.Translate("玩家拒绝了重开请求") == "A player declined the restart.",
+    "remote vote rejection is translated at display time");
+Check(EnglishText.Translate("等待安全切换超时：自动存档尚未完成") ==
+    "Timed out waiting to restart: Waiting for autosave", "nested timeout reason is translated");
+Check(EnglishText.Translate("未知错误 #42") == "未知错误 #42", "unknown error detail stays intact");
+Check(releaseQuotes.Quotes.All(q => EnglishText.Translate(q) == q), "bundled quotes have no English replacements");
+string settingsSource = File.ReadAllText(Path.Combine("src", "SeedRestart", "RestartSettings.cs"));
+var settingsLabels = System.Text.RegularExpressions.Regex.Matches(settingsSource,
+        @"\[(?:Config|UIButton)\([\s\S]*?\)\]")
+    .SelectMany(attribute => System.Text.RegularExpressions.Regex.Matches(attribute.Value, "\"([^\"]+)\""))
+    .Select(match => match.Groups[1].Value)
+    .Where(label => label.Any(c => c >= '一' && c <= '龥') && !label.Contains(" / ")).Distinct().ToList();
+Check(settingsLabels.Count >= 30 && settingsLabels.All(label => EnglishText.Translate(label) != label),
+    "all Rebirth setting groups, labels, actions and help texts have English translations");
 Console.WriteLine($"{passed} checks passed.");

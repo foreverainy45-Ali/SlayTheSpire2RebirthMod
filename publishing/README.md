@@ -1,17 +1,28 @@
-# Rebirth / SeedRestart 发布工作区
+# Rebirth 发布工作区
 
-当前版本为 v0.6.1。默认公开更新[创意工坊原条目](https://steamcommunity.com/sharedfiles/filedetails/?id=3840381989)，保留现有标题、封面和 `mod_id.txt`。发布要求见项目根目录 `AGENTS.md`。
+当前版本为 v0.6.2。默认公开更新[创意工坊原条目](https://steamcommunity.com/sharedfiles/filedetails/?id=3840381989)，保留现有标题、封面和 `mod_id.txt`。发布要求见项目根目录 `AGENTS.md`。
 
 - 支持正式版 v0.111.1、public-beta v0.115.0。两版已完成双人换种手动测试。
 - 唯一前置为 [JmcModLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3747526103) 1.10.0 或更高兼容版本。QuickSL 可选。
-- `workshop.json` 保存公开说明和本次更新记录。`content/` 仅放正式版模组、语录和使用及验证说明。
+- `workshop.json` 只含发布选项、依赖和更新记录。保留 `title` 和 `description` 缺省，工作区不要放 `description.txt`，以免覆盖语言版本。`content/` 仅放正式版模组、语录和使用及验证说明。
+
+## 工坊双语文案
+
+同一条目分别维护以下两种语言，只有获准编辑工坊后才更新页面。发布前用实际双分支验证结果核对文案中的版本号。
+
+- 简体中文标题 `Rebirth / 快速换种重开-不是农种我不玩`，简介见 [description.zh-CN.txt](description.zh-CN.txt)。
+- 英文标题 `Rebirth — Quick Restart with a New Seed`，简介见 [description.en.txt](description.en.txt)。
+
+在 Steam 条目的“编辑标题和描述”中先保存简体中文，再保存 English。分别使用 [中文](https://steamcommunity.com/sharedfiles/filedetails/?id=3840381989&l=schinese) 与 [英文](https://steamcommunity.com/sharedfiles/filedetails/?id=3840381989&l=english) 链接复核。上传文件不会自动发布这两份文案。
+
+## 更新文件
 
 在仓库根目录依次构建、核对内容，获授权后上传。
 
 ```powershell
 .\build.ps1
 .\tools\Prepare-WorkshopWorkspace.ps1
-& 'I:\ModUploader-win-x64\ModUploader.exe' upload -w 'I:\ModUploader-win-x64\SeedRestartWorkshop'
+& 'I:\ModUploader-win-x64\ModUploader.exe' upload -w 'I:\ModUploader-win-x64\SeedRestartWorkshop' -i 3840381989
 ```
 
 ## 历史记录

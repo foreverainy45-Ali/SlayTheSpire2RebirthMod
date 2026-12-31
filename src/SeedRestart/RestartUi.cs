@@ -46,7 +46,7 @@ internal sealed class RestartUi
     public void ShowPreview(string? quote)
     {
         Close();
-        CreatePersistentVotePopup("preview", "正在加载新局资源…（仅预览）", "关闭预览", Close);
+        CreatePersistentVotePopup("preview", ModText.T("正在加载新局资源…（仅预览）"), ModText.T("关闭预览"), Close);
         _quoteLabel = CreateQuoteLabel(_loadingPanel!, quote);
     }
     public void Show(string key, string text, params (string Label, Action Action)[] actions)
@@ -66,7 +66,7 @@ internal sealed class RestartUi
         {
             if (_nativeKey == "loading" && NativeLoadingOpen && GodotObject.IsInstanceValid(_loadingPanel))
             {
-                _loadingPanel!.SetText("Rebirth · 快速重开", status);
+                _loadingPanel!.SetText(ModText.T("Rebirth · 快速重开"), status);
                 if (GodotObject.IsInstanceValid(_quoteLabel)) _quoteLabel!.Text = quote ?? "";
                 CloseOverlay();
                 return;
@@ -106,7 +106,7 @@ internal sealed class RestartUi
         {
             if (_nativeKey == key && NativeLoadingOpen && GodotObject.IsInstanceValid(_loadingPanel))
             {
-                _loadingPanel!.SetText("Rebirth · 快速重开", text);
+                _loadingPanel!.SetText(ModText.T("Rebirth · 快速重开"), text);
                 CloseOverlay();
                 return;
             }
@@ -212,7 +212,7 @@ internal sealed class RestartUi
         _owner.AddChild(_loadingLayer);
         _loadingPanel = _loadingPopup.GetNode<NVerticalPopup>("VerticalPopup");
         _nativeKey = "loading";
-        _loadingPanel.SetText("Rebirth · 快速重开", status);
+        _loadingPanel.SetText(ModText.T("Rebirth · 快速重开"), status);
         HideWaitingButtons(_loadingPanel);
         _quoteLabel = CreateQuoteLabel(_loadingPanel, quote);
     }
@@ -234,7 +234,7 @@ internal sealed class RestartUi
         _owner.AddChild(_loadingLayer);
         _loadingPanel = _loadingPopup.GetNode<NVerticalPopup>("VerticalPopup");
         _nativeKey = key;
-        _loadingPanel.SetText("Rebirth · 快速重开", text);
+        _loadingPanel.SetText(ModText.T("Rebirth · 快速重开"), text);
         _loadingPanel.YesButton.Visible = false;
         _loadingPanel.YesButton.FocusMode = Control.FocusModeEnum.None;
         _loadingPanel.YesButton.MouseFilter = Control.MouseFilterEnum.Ignore;

@@ -14,7 +14,7 @@ public static class RestartMenu
         {
             Log.Error("[SeedRestart] Cannot restart because the active NGame controller is unavailable.");
             await JmcConfirmationPopup.ShowMessageAsync(
-                "换种重开暂不可用", "游戏控制器尚未就绪，请关闭暂停菜单后重试；若持续出现，请保留最新日志。", "知道了", true,
+                ModText.T("换种重开暂不可用"), ModText.T("游戏控制器尚未就绪，请关闭暂停菜单后重试；若持续出现，请保留最新日志。"), ModText.T("知道了"), true,
                 typeof(RestartMenu).Assembly);
             return;
         }

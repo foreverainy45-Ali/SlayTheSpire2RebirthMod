@@ -163,6 +163,13 @@ internal static class RuntimeProbe
                             case "close_preview":
                                 if (AccessTools.Field(typeof(RestartController), "_ui").GetValue(controller) is RestartUi view) view.Close();
                                 break;
+                            case "language":
+                                var selector = game.FindChildren("RebirthLanguage", "OptionButton", true, false)
+                                    .OfType<OptionButton>().First();
+                                long index = command.RootElement.GetProperty("value").GetInt64();
+                                selector.Select((int)index);
+                                selector.EmitSignal(OptionButton.SignalName.ItemSelected, index);
+                                break;
                             case "config":
                                 string configKey = command.RootElement.GetProperty("key").GetString()!;
                                 object configValue = command.RootElement.GetProperty("value").ValueKind switch
@@ -201,6 +208,10 @@ internal static class RuntimeProbe
                     startedWithNeow = state?.ExtraFields.StartedWithNeow,
                     players = state?.Players.Select(p => new { id = p.NetId, character = p.Character.Id.ToString(), rotating = GameCompatibility.IsRotatingDread(p) }),
                     settingsEntries = ConfigManager.GetEntries(typeof(RestartSettings).Assembly).Select(e => e.Key),
+                    language = ModText.LanguageName(RestartSettings.Language),
+                    menuLabel = PauseMenuRegistry.GetEntries(typeof(RestartMenu).Assembly)
+                        .FirstOrDefault(e => e.Key == "seed_restart.pause_menu.rebirth")?.Text,
+                    settingsLabel = JmcModLib.Utils.L10n.ResolveAny([], "显示暂停菜单按钮", assembly: typeof(RestartSettings).Assembly),
                     menuVisible = RestartSettings.MenuVisible, quotesEnabled = RestartSettings.ShowQuotes,
                     voteSeconds = RestartSettings.EffectiveVoteSeconds, allowClient = RestartSettings.AllowClientRequests,
                     confirmSingleplayer = RestartSettings.ConfirmSingleplayer, quoteStatus = controller.QuoteStatus,

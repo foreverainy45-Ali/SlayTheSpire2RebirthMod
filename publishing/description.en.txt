@@ -1,0 +1,22 @@
+[h2]Rebirth — Restart with a New Seed[/h2]
+Press Esc and choose [b]Rebirth[/b] to return to Neow in Act 1. Keep your character and Ascension, and start with a new seed. The Daily Climb keeps its fixed seed. [b]Your current run counts as a loss.[/b]
+
+[h2]Choose your language[/h2]
+Rebirth defaults to Simplified Chinese. Go to Settings → Mods → Rebirth → 界面语言 / Language and select English. The Chinese pause button reads “换种重开”. Each player can choose independently. Loading quotes stay in their original language and can be turned off.
+
+[h2]Installation and versions[/h2]
+[list]
+[*]Subscribe to and enable [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3747526103]JmcModLib[/url] 1.10.0 or a compatible later release. QuickSL is optional.
+[*]In co-op, everyone needs the same version of Rebirth and its dependency. If the game reports a missing mod called SeedRestart, that is Rebirth.
+[*]Stable v0.111.1: Standard and Daily Climb.
+[*]Public beta v0.115.0: also Blitz and Dread.
+[/list]
+[h2]How it works[/h2]
+[list]
+[*]Play solo or with 2–4 players. In co-op, everyone must agree. You stay in the same lobby and each player takes one loss. A declined or expired vote costs nothing.
+[*]Daily Climb keeps the day's seed and modifiers. Dread keeps each player's character and rotation status. The game applies its usual streak rules.
+[*]Set a hotkey, toggle solo confirmation, or customize loading quotes. Hosts can control who starts a vote and how long it lasts.
+[/list]
+During combat, a restart may time out while waiting for a safe moment. Check compatibility and logs in the mod settings.
+
+Loading quotes and inspiration courtesy of 菜农来辣 on Bilibili. Cover art generated with AI. This community mod is unaffiliated with Mega Crit.

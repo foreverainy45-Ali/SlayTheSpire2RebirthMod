@@ -14,8 +14,10 @@ namespace SeedRestart;
 [ModInitializer(nameof(Initialize))]
 public static class ModEntry
 {
-    internal const string Version = "0.6.1";
-    internal static string CompatibilityStatus = "尚未检查";
+    internal const string Version = "0.6.2";
+    private static string? _compatibility;
+    internal static string CompatibilityStatus => _compatibility == null ? ModText.T("尚未检查") :
+        ModText.T(_compatible ? "接口检查通过：" : "功能停用：") + _compatibility;
     private static bool _compatible;
     internal static readonly Harmony Harmony = new("Foreverain.SeedRestart");
     internal static RestartController? Controller;
@@ -26,22 +28,31 @@ public static class ModEntry
     {
         var version = ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? "unknown";
         _compatible = GameCompatibility.TrySelectRuntimeProfile(version, out string compatibility);
-        CompatibilityStatus = (_compatible ? "接口检查通过：" : "功能停用：") + compatibility;
+        _compatibility = compatibility;
         RestartSettings.InitializeFiles();
-        ModRegistry.Register("SeedRestart", "Rebirth / 快速换种重开", Version, Assembly.GetExecutingAssembly())
+        SettingsLanguage.Install(Harmony);
+        ModRegistry.Register("SeedRestart", "Rebirth", Version, Assembly.GetExecutingAssembly())
             .WithConfigStorage(new JsonConfigStorage(RestartSettings.UserDirectory)).Done();
-        PauseMenuRegistry.RegisterButton(new PauseMenuButtonOptions("seed_restart.pause_menu.rebirth", "换种重开")
-        {
-            Order = 20, VisibleWhen = _ => RestartSettings.MenuVisible
-        }, (Func<Task>)RestartMenu.RestartFromPauseMenu, Assembly.GetExecutingAssembly());
+        RegisterMenuButton();
         if (!_compatible)
         {
-            Log.Warn($"[SeedRestart] Unsupported game {version}; no patches installed: {compatibility}.");
+            Log.Warn($"[SeedRestart] Unsupported game {version}; no gameplay patches installed: {compatibility}.");
             return;
         }
         Harmony.PatchAll(Assembly.GetExecutingAssembly());
         EnsureController();
         Log.Info($"[SeedRestart] {Version} loaded for game {version}; runtime profile={compatibility}. Official and public-beta start paths remain isolated; QuickSL files/configuration untouched.");
+    }
+
+    internal static void RegisterMenuButton()
+    {
+        const string key = "seed_restart.pause_menu.rebirth";
+        var assembly = Assembly.GetExecutingAssembly();
+        PauseMenuRegistry.UnregisterButton(key, assembly);
+        PauseMenuRegistry.RegisterButton(new PauseMenuButtonOptions(key, ModText.T("换种重开"))
+        {
+            Order = 20, VisibleWhen = _ => RestartSettings.MenuVisible
+        }, (Func<Task>)RestartMenu.RestartFromPauseMenu, assembly);
     }
 
     internal static RestartController? EnsureController(NGame? game = null)

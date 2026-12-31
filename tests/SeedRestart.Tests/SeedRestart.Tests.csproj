@@ -8,5 +8,6 @@
   <ItemGroup><ProjectReference Include="../../src/SeedRestart.Core/SeedRestart.Core.csproj" /></ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/SeedRestart/QuickSlApi.cs" Link="QuickSlApi.cs" />
+    <Compile Include="../../src/SeedRestart/EnglishText.cs" Link="EnglishText.cs" />
   </ItemGroup>
 </Project>

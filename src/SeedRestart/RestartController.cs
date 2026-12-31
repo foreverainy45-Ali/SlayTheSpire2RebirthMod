@@ -24,7 +24,7 @@ internal sealed class RestartController
     private readonly NGame _game;
     private readonly RestartUi _ui;
     private QuoteCatalog _quotes = QuoteCatalog.Parse("{\"quotes\":[]}");
-    private string _quoteStatus = "尚未读取";
+    private string? _quotePath, _quoteError;
     private string? _waitReason;
     private DateTimeOffset _lastDiagnostic;
     private bool _preview;
@@ -54,10 +54,17 @@ internal sealed class RestartController
     internal string? LoadingQuote => _ui.LoadingQuote;
     internal string? RenderedQuote => _ui.RenderedQuote;
     internal bool QuoteBottomCentered => _ui.QuoteBottomCentered;
-    internal string QuoteStatus => _quoteStatus;
-    internal string AvailabilitySummary => _request != null ? "重开流程正在进行" : Unavailable() ?? "当前对局可以发起重开";
-    internal string QuickSlStatus => !_sl.Detected ? "未安装（可选依赖）" : !_sl.Supported
-        ? $"接口检查失败，换种已停用：{_sl.Failure}" : _sl.IsBusy ? "兼容，正在执行" : "兼容，就绪";
+    internal string QuoteStatus => _quoteError != null
+        ? ModText.English
+            ? $"Load failed: {ModText.T(_quoteError)}\nKept {_quotes.Count} quotes. Fix the file and reload."
+            : $"读取失败：{_quoteError}\n保留此前有效语录：{_quotes.Count} 条。请修正文件后重新读取。"
+        : _quotePath == null ? ModText.T("尚未读取") : ModText.English
+            ? $"Quotes: {_quotes.Count}\nSource: {_quotePath}\nReloaded. Changes apply to the next preview or restart."
+            : $"有效语录：{_quotes.Count} 条\n来源：{_quotePath}\n重新读取成功；从下次预览或重开生效。";
+    internal string AvailabilitySummary => ModText.T(_request != null ? "重开流程正在进行" : Unavailable() ?? "当前对局可以发起重开");
+    internal string QuickSlStatus => !_sl.Detected ? ModText.T("未安装（可选依赖）") : !_sl.Supported
+        ? (ModText.English ? "Incompatible. Rebirth disabled: " : "接口检查失败，换种已停用：") + _sl.Failure
+        : ModText.T(_sl.IsBusy ? "兼容，正在执行" : "兼容，就绪");
     private bool IsHost => _net?.Type is NetGameType.Host or NetGameType.Singleplayer;
     private bool IsMulti => _net?.Type is NetGameType.Host or NetGameType.Client;
     private bool IsDaily => (_observedState ?? RunManager.Instance.DebugOnlyGetState())?.GameMode == GameMode.Daily;
@@ -80,15 +87,16 @@ internal sealed class RestartController
             var loaded = QuoteCatalog.Load(path);
             if (loaded.Error != null) throw new InvalidOperationException(loaded.Error);
             _quotes = loaded;
-            _quoteStatus = $"有效语录：{loaded.Count} 条\n来源：{path}\n重新读取成功；从下次预览或重开生效。";
+            _quotePath = path;
+            _quoteError = null;
             Log.Info($"[SeedRestart] Loaded {loaded.Count} waiting quotes from {path}.");
         }
         catch (Exception e)
         {
-            _quoteStatus = $"读取失败：{e.Message}\n保留此前有效语录：{_quotes.Count} 条。请修正文件后重新读取。";
-            Log.Warn("[SeedRestart] " + _quoteStatus);
+            _quoteError = e.Message;
+            Log.Warn("[SeedRestart] " + QuoteStatus);
         }
-        if (showResult) RestartSettings.Message("语录文件状态", _quoteStatus);
+        if (showResult) RestartSettings.Message("语录文件状态", QuoteStatus);
     }
 
     internal void PreviewWaiting()
@@ -136,22 +144,22 @@ internal sealed class RestartController
             {
                 Log.Warn("[SeedRestart] Restart request unavailable: " + reason);
                 await JmcConfirmationPopup.ShowMessageAsync(
-                    "当前无法换种重开", reason, "知道了", true, typeof(RestartController).Assembly);
+                    ModText.T("当前无法换种重开"), ModText.T(reason), ModText.T("知道了"), true, typeof(RestartController).Assembly);
                 return;
             }
             bool multiplayer = _net!.Type is NetGameType.Host or NetGameType.Client;
             bool daily = IsDaily;
             if (!multiplayer && !RestartSettings.ConfirmSingleplayer) { SendRequest(); return; }
             bool confirmed = await JmcConfirmationPopup.ShowConfirmationAsync(
-                daily ? "确认重开每日挑战" : "确认换种重开",
+                daily ? ModText.T("确认重开每日挑战") : ModText.T("确认换种重开"),
                 daily
                     ? (multiplayer
-                        ? "当前每日挑战会在全员同意后结束，并为每位玩家记为失败。\n\n保留当日固定种子、角色、难度和选项，在当前房间回到第一幕涅奥？"
-                        : "当前每日挑战会立即结束并记为失败。\n\n保留当日固定种子、角色、难度和选项，回到第一幕涅奥？")
+                        ? ModText.T("当前每日挑战会在全员同意后结束，并为每位玩家记为失败。\n\n保留当日固定种子、角色、难度和选项，在当前房间回到第一幕涅奥？")
+                        : ModText.T("当前每日挑战会立即结束并记为失败。\n\n保留当日固定种子、角色、难度和选项，回到第一幕涅奥？"))
                     : (multiplayer
-                        ? "当前对局会在全员同意后结束，并为每位玩家记为失败。\n\n保留各自角色与难度，在当前房间使用新随机种子重新开始？"
-                        : "当前对局会立即结束并记为失败。\n\n保留当前角色与难度，使用新的随机种子重新开始？"),
-                multiplayer ? "发起全员确认" : "记为失败并重开", "取消", true, typeof(RestartController).Assembly);
+                        ? ModText.T("当前对局会在全员同意后结束，并为每位玩家记为失败。\n\n保留各自角色与难度，在当前房间使用新随机种子重新开始？")
+                        : ModText.T("当前对局会立即结束并记为失败。\n\n保留当前角色与难度，使用新的随机种子重新开始？")),
+                multiplayer ? ModText.T("发起全员确认") : ModText.T("记为失败并重开"), ModText.T("取消"), true, typeof(RestartController).Assembly);
             Log.Info("[SeedRestart] Initial confirmation completed; approved=" + confirmed + ".");
             if (confirmed) SendRequest();
         }
@@ -335,11 +343,11 @@ internal sealed class RestartController
         {
             bool daily = IsDaily;
             approved = await JmcConfirmationPopup.ShowConfirmationAsync(
-                daily ? "是否同意重开每日挑战？" : "是否同意换种重开？",
+                daily ? ModText.T("是否同意重开每日挑战？") : ModText.T("是否同意换种重开？"),
                 daily
-                    ? "有玩家请求结束当前每日挑战。全员同意后，本局会记为失败，并保留当日固定种子、选项和各自当前角色，在原房间回到第一幕涅奥。"
-                    : "有玩家请求结束当前对局。全员同意后，本局会记为失败，并使用各自当前角色在原房间以新种子重新开始。",
-                "同意并记为失败", "拒绝", true, typeof(RestartController).Assembly);
+                    ? ModText.T("有玩家请求结束当前每日挑战。全员同意后，本局会记为失败，并保留当日固定种子、选项和各自当前角色，在原房间回到第一幕涅奥。")
+                    : ModText.T("有玩家请求结束当前对局。全员同意后，本局会记为失败，并使用各自当前角色在原房间以新种子重新开始。"),
+                ModText.T("同意并记为失败"), ModText.T("拒绝"), true, typeof(RestartController).Assembly);
         }
         catch (Exception e)
         {
@@ -594,7 +602,9 @@ internal sealed class RestartController
             _dropNative = false;
             RunManager.Instance.ActionExecutor?.Pause();
             CombatManager.Instance.Pause();
-            _ui.Show("failure", "新局同步失败：" + reason + "\n已停止继续操作。请保留游戏日志及恢复文件：\n" + _recovery);
+            _ui.Show("failure", ModText.English
+                ? $"Sync failed: {ModText.T(reason)}\nStopped. Keep your logs and recovery file:\n{_recovery}"
+                : "新局同步失败：" + reason + "\n已停止继续操作。请保留游戏日志及恢复文件：\n" + _recovery);
             return;
         }
         if (_ownsPause && ReferenceEquals(RunManager.Instance.DebugOnlyGetState(), _observedState))
@@ -660,7 +670,7 @@ internal sealed class RestartController
             $"changingRooms={GameCompatibility.ManagerFlag(manager, "IsChangingRooms")} " +
             $"saveTask={SaveManager.Instance.CurrentRunSaveTask?.Status} reason={_waitReason}");
     }
-    private void Notice(string text) => _ui.Show("notice:" + text, text, ("知道了", _ui.Close));
+    private void Notice(string text) => _ui.Show("notice:" + text, ModText.T(text), (ModText.T("知道了"), _ui.Close));
     private void Error(Exception e)
     {
         Log.Error("[SeedRestart] " + e);
@@ -678,7 +688,7 @@ internal sealed class RestartController
                 : _starting
                     ? (IsMulti ? "正在进入新局，等待其他玩家加载…" : "正在加载新局资源…")
                     : IsDaily ? "正在重建每日挑战…" : "正在创建新种子对局…";
-            _ui.ShowLoading(status, _currentQuote);
+            _ui.ShowLoading(ModText.T(status), _currentQuote);
             return;
         }
         if (!_request.Votes.Contains(_net!.NetId) && _request.Initiator != _net.NetId)
@@ -686,11 +696,15 @@ internal sealed class RestartController
             _ = PromptForVoteAsync(_request.RequestId);
             return;
         }
-        string text = $"{(IsDaily ? "请求以当日固定种子重开" : "请求以新随机种子重开")}\n同意 {_request.Votes.Length}/{_request.Members.Length}　剩余 {Math.Max(0, (int)(_deadline - Now).TotalSeconds)} 秒\n" +
+        int seconds = Math.Max(0, (int)(_deadline - Now).TotalSeconds);
+        string text = ModText.English
+            ? $"{(IsDaily ? "Restart with today's seed?" : "Restart with a new seed?")}\nApproved: {_request.Votes.Length}/{_request.Members.Length}   {seconds}s left\n" +
+              string.Join("  ", _request.Members.Select((id, i) => $"P{i + 1}: {(_request.Votes.Contains(id) ? "Yes" : "Waiting")}"))
+            : $"{(IsDaily ? "请求以当日固定种子重开" : "请求以新随机种子重开")}\n同意 {_request.Votes.Length}/{_request.Members.Length}　剩余 {seconds} 秒\n" +
             string.Join("　", _request.Members.Select((id, i) => $"玩家{i + 1}：{(_request.Votes.Contains(id) ? "同意" : "等待")}"));
-        if (_request.Initiator == _net!.NetId) _ui.ShowVoteWaiting("vote-own", text, "取消请求", () => Abort("发起人取消了重开"));
-        else if (_request.Votes.Contains(_net.NetId)) _ui.ShowVoteWaiting("vote-wait", text, "拒绝并取消", () => Vote(false));
-        else _ui.Show("vote", text, ("同意", () => Vote(true)), ("拒绝", () => Vote(false)));
+        if (_request.Initiator == _net!.NetId) _ui.ShowVoteWaiting("vote-own", text, ModText.T("取消请求"), () => Abort("发起人取消了重开"));
+        else if (_request.Votes.Contains(_net.NetId)) _ui.ShowVoteWaiting("vote-wait", text, ModText.T("拒绝并取消"), () => Vote(false));
+        else _ui.Show("vote", text, (ModText.T("同意"), () => Vote(true)), (ModText.T("拒绝"), () => Vote(false)));
     }
 
     [HarmonyPatch(typeof(NetMessageBus), nameof(NetMessageBus.SendMessageToAllHandlers))]
