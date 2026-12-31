@@ -2,7 +2,7 @@
 
 当前版本为 v0.7.0。默认公开更新[创意工坊原条目](https://steamcommunity.com/sharedfiles/filedetails/?id=3840381989)，保留现有标题、封面和 `mod_id.txt`。发布要求见项目根目录 `AGENTS.md`。
 
-- 当前为本地候选版。发布前按[验证记录](../docs/验证记录.md)同步两份草稿的游戏版本和支持范围，完成跨补丁与异常路径验证。
+- 正式版 v0.111.1 与 public-beta v0.115.0 均已完成单人和本机双人测试。双分支实测范围、模拟补丁号与异常路径见[验证记录](../docs/验证记录.md)。
 - 唯一前置为 [JmcModLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3747526103) 1.10.0 或更高兼容版本。QuickSL 可选。
 - `workshop.json` 只含发布选项、依赖和更新记录。保留 `title` 和 `description` 缺省，工作区不要放 `description.txt`，以免覆盖语言版本。`content/` 仅放正式版模组、语录和使用及验证说明。
 

@@ -88,10 +88,14 @@ internal static class GameCompatibility
             AccessTools.Method(typeof(SaveManager), "LoadAndCanonicalizeMultiplayerRunSave", [typeof(ulong)]) != null &&
             AccessTools.Method(typeof(RunManager), "SetUpNewMultiplayer",
                 [typeof(RunState), typeof(StartRunLobby), typeof(bool), typeof(DateTimeOffset?)])?.ReturnType == typeof(void);
+        // The native character path (v0.111.1) predates HasRunEnded. IsGameOver
+        // guards finished runs there. LossSettlement still prevents a second write.
+        _runEnded = AccessTools.Property(typeof(RunManager), "HasRunEnded") ??
+            (nativeShape ? AccessTools.Property(typeof(RunManager), "IsGameOver") : null);
         bool hasSetup = (SingleplayerReady || MultiplayerReady) &&
             AccessTools.Method(typeof(NGame), "ReturnToMainMenu", Type.EmptyTypes)?.ReturnType == typeof(Task) &&
             AccessTools.Method(typeof(RunManager), "CleanUp", [typeof(bool)]) != null &&
-            AccessTools.Property(typeof(RunManager), "HasRunEnded") != null &&
+            _runEnded is { CanRead: true } && _runEnded.PropertyType == typeof(bool) &&
             AccessTools.Property(typeof(SaveManager), "CurrentRunSaveTask")?.PropertyType == typeof(Task) &&
             AccessTools.Method(typeof(SaveManager), "SaveRun", [typeof(AbstractRoom), typeof(bool)])?.ReturnType == typeof(Task) &&
             AccessTools.Method(typeof(RunManager), "ToSave", [typeof(AbstractRoom)])?.ReturnType == typeof(SerializableRun) &&
@@ -114,6 +118,8 @@ internal static class GameCompatibility
     }
 
     private static bool SingleplayerReady, MultiplayerReady;
+    private static PropertyInfo? _runEnded;
+    public static bool HasRunEnded(RunManager manager) => _runEnded?.GetValue(manager) is not false;
     public static bool SupportsRestart(bool multi) => multi ? MultiplayerReady : SingleplayerReady;
 
     private static ConstructorInfo? LobbyConstructor()

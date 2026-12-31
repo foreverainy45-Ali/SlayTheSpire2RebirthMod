@@ -199,7 +199,7 @@ internal sealed class RestartController
         if (!ModEntry.Compatible || !GameCompatibility.SupportsRestart(IsMulti)) return Unsupported;
         var manager = RunManager.Instance;
         var state = manager.DebugOnlyGetState();
-        if (state == null || GameCompatibility.ManagerFlag(manager, "HasRunEnded") || manager.IsCleaningUp || _net == null) return "当前不在可重开的对局中";
+        if (state == null || GameCompatibility.HasRunEnded(manager) || manager.IsCleaningUp || _net == null) return "当前不在可重开的对局中";
         if (_sl.IsBusy) return _sl.Supported ? "快速 SL 正在审批或加载，请完成后再请求换种"
             : "无法安全判断 QuickSL 状态，换种重开已停用。请在模组设置中查看兼容状态。";
         if (!GameCompatibility.IsSupportedMode(state.GameMode))
@@ -740,7 +740,7 @@ internal sealed class RestartController
     {
         var manager = RunManager.Instance;
         if (_observedState == null || !ReferenceEquals(manager.DebugOnlyGetState(), _observedState) ||
-            GameCompatibility.ManagerFlag(manager, "HasRunEnded")) return;
+            GameCompatibility.HasRunEnded(manager)) return;
         _loss.Record(() =>
         {
             GameCompatibility.EndRunAsLoss(manager);

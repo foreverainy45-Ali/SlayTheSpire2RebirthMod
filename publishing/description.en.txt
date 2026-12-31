@@ -1,22 +1,20 @@
-[h2]Rebirth — Restart with a New Seed[/h2]
-Press Esc and choose [b]Rebirth[/b] to return to Neow in Act 1. Keep your character and Ascension, and start with a new seed. The Daily Climb keeps its fixed seed. [b]Your current run counts as a loss.[/b]
+[h2]Rebirth — Quick Restart with a New Seed[/h2]
+Press Esc and choose [b]Rebirth[/b] to return to Neow in Act 1 with a new seed. Keep your character and Ascension level. Daily Climb keeps the day's seed and modifiers. [b]Once you confirm in solo play or everyone agrees in co-op, the old run counts as a loss. You cannot undo this decision.[/b]
 
-[h2]Choose your language[/h2]
-Rebirth defaults to Simplified Chinese. Go to Settings → Mods → Rebirth → 界面语言 / Language and select English. The Chinese pause button reads “换种重开”. Each player can choose independently. Loading quotes stay in their original language and can be turned off.
+[h2]Switch to English[/h2]
+Rebirth defaults to Simplified Chinese. Open Settings → Mods → Rebirth → 界面语言 / Language and select English. The pause menu button changes from “换种重开” to “Rebirth”. Each player can choose independently. Loading quotes stay in their original language and can be turned off.
 
 [h2]Installation and versions[/h2]
 [list]
-[*]Subscribe to and enable [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3747526103]JmcModLib[/url] 1.10.0 or a compatible later release. QuickSL is optional.
-[*]Use the same Rebirth release series in co-op. Patch numbers may differ. The game and other mods must still pass the usual checks.
-[*]Stable v0.111.1: Standard and Daily Climb.
-[*]Public beta v0.115.0: also Blitz and Dread.
+[*]Subscribe to and enable [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3747526103]JmcModLib[/url] 1.10.0 or a compatible later release. This is the only required dependency.
+[*]Players on Rebirth 0.7.x can use different patch versions. Players on 0.6.x must upgrade. The game's usual checks still apply to the game and other mods.
+[*]Rebirth 0.7.0 passed solo and local two-player co-op tests on both stable v0.111.1 and public-beta v0.115.0.
 [/list]
-[h2]How it works[/h2]
-[list]
-[*]Play solo or in co-op. Everyone in the run must agree, including players added by a lobby expansion mod. You stay in the same lobby and each player takes one loss. A declined or expired vote costs nothing.
-[*]Daily Climb keeps the day's seed and modifiers. Dread keeps each player's character and rotation status. The game applies its usual streak rules.
-[*]Set a hotkey, toggle solo confirmation, or customize loading quotes. Hosts can control who starts a vote and how long it lasts.
-[/list]
-If compatibility checks fail, your run continues. Once everyone agrees, the restart is final. If the new run fails to start, everyone returns to the main menu. Start a new run manually.
+[h2]Co-op voting[/h2]
+Voting starts after a compatibility check. If several players request a restart together, the first valid request received by the host starts the vote. Other confirmed requests count as yes votes. Everyone in the run must agree, including extra players in expanded lobbies. If a check fails or the vote is declined, canceled or times out, the current run continues without a loss.
+
+After unanimous approval, each player takes one loss and the new run starts in the same lobby. If startup fails, everyone returns to the main menu. Start a new run manually. QuickSL is optional. Wait until the restart finishes before using it to avoid mismatched loss records.
+
+In Rebirth settings, you can change the hotkey and solo confirmation. Hosts can choose who may start a vote and how long voting lasts.
 
 Loading quotes and inspiration courtesy of 菜农来辣 on Bilibili. Cover art generated with AI. This community mod is unaffiliated with Mega Crit.

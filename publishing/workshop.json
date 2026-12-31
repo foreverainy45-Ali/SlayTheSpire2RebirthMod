@@ -1,6 +1,6 @@
 {
   "visibility": "public",
-  "changeNote": "v0.7.0 同系列补丁版本可联机，新增重开前兼容检查和失败提示，支持简体中文与英文。 / Rebirth supports compatible patch versions, preflight checks, restart failure dialogs and English or Simplified Chinese menus.",
+  "changeNote": "v0.7.0 Rebirth\n正式版 v0.111.1 和 public-beta v0.115.0 已通过单人和本机双人联机测试。\n• 新增中英文界面选择，统一名称为 Rebirth，等待语录保留原文。\n• 0.7.x 同系列补丁可联机，0.6.x 请先升级。进房和重开前检查兼容性，使用原生弹窗提示。\n• 同时确认发起会合并为一轮投票。扩容房间也需所有参战玩家同意。\n• 全票前取消不记负。全票后旧局计负，新局启动失败时返回主菜单手动重开。\n\nTested solo and in local two-player co-op on stable v0.111.1 and public-beta v0.115.0.\n• Choose English or Simplified Chinese in Rebirth settings. Loading quotes keep their original text.\n• Co-op supports different 0.7.x patches. Upgrade from 0.6.x. Native dialogs explain compatibility issues when joining or restarting.\n• Concurrent requests count as yes votes in a single ballot. Expanded lobbies require every player’s approval.\n• Canceling before unanimous approval costs no loss. Once everyone agrees, the old run counts as a loss. If startup fails, start manually from the main menu.",
   "tags": [],
   "dependencies": [
     3747526103

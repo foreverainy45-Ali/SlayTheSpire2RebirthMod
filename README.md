@@ -2,7 +2,7 @@
 
 结束当前对局并写入失败记录，保留每位玩家的角色和升阶，以新随机种子回到第一幕涅奥。支持单人和多人联机。由任意一人请求，全员同意后在原联机会话内重开。原生房间支持 2–4 人，使用扩容模组时按实际参战名单确认，Rebirth 不自行扩容。
 
-当前版本 **0.7.0**。游戏和 QuickSL 均按运行时接口判断兼容性。QuickSL 更新后，只要所需接口仍可用，换种就能继续使用。
+当前版本 **0.7.0**。正式版 **v0.111.1** 与 public-beta **v0.115.0** 均已通过单人和本机双人测试。游戏和可选的 QuickSL 按运行时接口判断兼容性。请等换种完成后再用 QuickSL，投票或换种期间同时操作可能导致双方战绩不一致。
 
 本版验证范围见[验证记录](docs/验证记录.md)。[创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3840381989) 仅需安装 [JmcModLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3747526103) 1.10.0 或更高兼容版本，QuickSL 可选。
 
