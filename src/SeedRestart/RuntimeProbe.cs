@@ -24,6 +24,14 @@ namespace SeedRestart;
 // Compiled only into isolated integration-test builds. Never included in distribution.
 internal static class RuntimeProbe
 {
+    private static string? _fault;
+    internal static void Fault(string point)
+    {
+        if (_fault != point) return;
+        _fault = null;
+        throw new InvalidOperationException("Injected Rebirth failure at " + point);
+    }
+
     public static void Start(NGame game, RestartController controller)
     {
         var directory = System.Environment.GetEnvironmentVariable("SEEDRESTART_PROBE_DIR");
@@ -82,6 +90,7 @@ internal static class RuntimeProbe
                     : requestedMode.ToString() == "Blitz" ? "BLITZTEST1" : "SEEDTEST1";
                 await StartTestRun(game, seed, requestedMode, dailyTime);
             }
+            bool launched = false;
             long serial = 0;
             int frame = 0;
             while (game.IsInsideTree())
@@ -89,7 +98,7 @@ internal static class RuntimeProbe
                 await game.ToSignal(game.GetTree(), SceneTree.SignalName.ProcessFrame);
                 if (++frame % 8 != 0) continue;
                 EnsureQuickSlAutoApprovalIfAvailable();
-                if (mode != "single" && RunManager.Instance.DebugOnlyGetState() == null)
+                if (!launched && mode != "single" && RunManager.Instance.DebugOnlyGetState() == null)
                 {
                     foreach (var node in game.FindChildren("*", "", true, false))
                     {
@@ -117,6 +126,13 @@ internal static class RuntimeProbe
                 }
                 var manager = RunManager.Instance;
                 var state = manager.DebugOnlyGetState();
+                if (!launched && state != null)
+                {
+                    launched = true;
+                    // The test launch flag would otherwise create/join another lobby on every menu return.
+                    if (AccessTools.Field(typeof(MegaCrit.Sts2.Core.Helpers.CommandLineHelper), "_args")?.GetValue(null)
+                        is IDictionary<string, string> args) args.Remove("fastmp");
+                }
                 var localPlayer = state == null ? null : LocalContext.GetMe(state);
                 var request = AccessTools.Field(typeof(RestartController), "_request").GetValue(controller);
                 var commandPath = Path.Combine(directory, "command.json");
@@ -139,6 +155,7 @@ internal static class RuntimeProbe
                         Log.Info("[SeedRestart.Probe] command " + serial + " " + operation);
                         switch (operation)
                         {
+                            case "fault": _fault = command.RootElement.GetProperty("value").GetString(); break;
                             case "request":
                                 AccessTools.Method(typeof(RestartController), "Bind").Invoke(controller, null);
                                 AccessTools.Method(typeof(RestartController), "SendRequest").Invoke(controller, null);
@@ -218,6 +235,9 @@ internal static class RuntimeProbe
                     dreadStreak = ReadDreadStreak(localPlayer, mode == "single"),
                     netType = manager.NetService?.Type.ToString(), connected = manager.NetService?.IsConnected,
                     netIdentity = manager.NetService == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(manager.NetService),
+                    mainMenu = game.MainMenu != null, fault = _fault, version = ModEntry.Version,
+                    popupText = (NModalContainer.Instance?.OpenModal as Node)?.FindChildren("*", "", true, false)
+                        .OfType<RichTextLabel>().Select(label => label.Text).Where(t => t.Length > 0).ToArray(),
                     request, committed = controller.IsCommitted,
                     nativeLoadingOpen = controller.NativeLoadingOpen,
                     nativeVoteOpen = controller.NativeVoteOpen,

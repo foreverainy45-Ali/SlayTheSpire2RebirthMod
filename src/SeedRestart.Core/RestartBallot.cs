@@ -36,9 +36,11 @@ public sealed class RestartBallot
         _votes.Add(initiator);
     }
 
+    public bool Accepted => _votes.SetEquals(_members);
+
     public bool Vote(string request, ulong sender, bool approve, DateTimeOffset now)
     {
-        if (!Accept(request, sender, RestartPhase.Voting, now)) return false;
+        if (Accepted || !Accept(request, sender, RestartPhase.Voting, now)) return false;
         if (!approve) { Cancel("玩家拒绝了重开请求"); return true; }
         return _votes.Add(sender);
     }
@@ -49,7 +51,7 @@ public sealed class RestartBallot
         if (string.IsNullOrWhiteSpace(seed) || (!allowSameSeed && seed == oldSeed)) return false;
         NewSeed = seed;
         Phase = RestartPhase.Preparing;
-        Deadline = now.AddSeconds(15);
+        Deadline = now.AddSeconds(30);
         return true;
     }
 
@@ -60,7 +62,7 @@ public sealed class RestartBallot
     {
         if (Phase != RestartPhase.Preparing || now >= Deadline || !_ready.SetEquals(_members)) return false;
         Phase = RestartPhase.Committed;
-        Deadline = now.AddSeconds(60);
+        Deadline = now.AddSeconds(90);
         return true;
     }
 

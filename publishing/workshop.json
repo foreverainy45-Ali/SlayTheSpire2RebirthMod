@@ -1,6 +1,6 @@
 {
   "visibility": "public",
-  "changeNote": "v0.6.2 统一显示名称为 Rebirth。新增简体中文和英文界面切换，等待语录保留原文。 / Choose English or Simplified Chinese in Rebirth settings. Loading quotes remain unchanged.",
+  "changeNote": "v0.7.0 同系列补丁版本可联机，新增重开前兼容检查和失败提示，支持简体中文与英文。 / Rebirth supports compatible patch versions, preflight checks, restart failure dialogs and English or Simplified Chinese menus.",
   "tags": [],
   "dependencies": [
     3747526103

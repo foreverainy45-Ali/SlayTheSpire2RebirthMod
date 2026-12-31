@@ -7,7 +7,7 @@ Rebirth defaults to Simplified Chinese. Go to Settings → Mods → Rebirth → 
 [h2]Installation and versions[/h2]
 [list]
 [*]Subscribe to and enable [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3747526103]JmcModLib[/url] 1.10.0 or a compatible later release. QuickSL is optional.
-[*]In co-op, everyone needs the same version of Rebirth and its dependency. If the game reports a missing mod called SeedRestart, that is Rebirth.
+[*]Use the same Rebirth release series in co-op. Patch numbers may differ. The game and other mods must still pass the usual checks.
 [*]Stable v0.111.1: Standard and Daily Climb.
 [*]Public beta v0.115.0: also Blitz and Dread.
 [/list]
@@ -17,6 +17,6 @@ Rebirth defaults to Simplified Chinese. Go to Settings → Mods → Rebirth → 
 [*]Daily Climb keeps the day's seed and modifiers. Dread keeps each player's character and rotation status. The game applies its usual streak rules.
 [*]Set a hotkey, toggle solo confirmation, or customize loading quotes. Hosts can control who starts a vote and how long it lasts.
 [/list]
-During combat, a restart may time out while waiting for a safe moment. Check compatibility and logs in the mod settings.
+If compatibility checks fail, your run continues. Once everyone agrees, the restart is final. If the new run fails to start, everyone returns to the main menu. Start a new run manually.
 
 Loading quotes and inspiration courtesy of 菜农来辣 on Bilibili. Cover art generated with AI. This community mod is unaffiliated with Mega Crit.

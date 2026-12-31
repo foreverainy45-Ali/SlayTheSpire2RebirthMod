@@ -9,6 +9,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Unlocks;
 
@@ -64,11 +65,11 @@ internal static class GameCompatibility
                 typeof(GameMode), typeof(int), typeof(string)];
         bool hasRunFactory = createRun.ReturnType == typeof(RunState) &&
             createRun.GetParameters().Select(p => p.ParameterType).SequenceEqual(createArgs);
-        bool hasCompatibleLobby = typeof(StartRunLobby)
-            .GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-            .Any(c => c.GetParameters() is var p &&
-                ((p.Length == 4 && p[0].ParameterType == typeof(GameMode)) ||
-                 (p.Length == 5 && p[0].ParameterType == typeof(GameMode) && p[1].ParameterType == typeof(bool))));
+        bool hasCompatibleLobby = LobbyConstructor() != null &&
+            AccessTools.Property(typeof(StartRunLobby), "Players")?.PropertyType is { IsGenericType: true } players &&
+            typeof(IList).IsAssignableFrom(players) &&
+            new[] { "id", "slotId", "character", "unlockState", "isReady" }
+                .All(name => AccessTools.Field(players.GetGenericArguments()[0], name) != null);
         bool hasChaoticRngConstructor = typeof(Rng).GetConstructor([typeof(ulong)]) != null ||
             typeof(Rng).GetConstructor([typeof(uint), typeof(int)]) != null;
         bool hasNamedRngConstructor = typeof(Rng).GetConstructor([typeof(ulong), typeof(string)]) != null ||
@@ -76,11 +77,27 @@ internal static class GameCompatibility
 
         bool hasLossSettlement = AccessTools.Method(typeof(RunManager), "OnEnded", [typeof(bool)]) is { } ended &&
             !typeof(Task).IsAssignableFrom(ended.ReturnType);
-        bool hasSetup = AccessTools.Method(typeof(RunManager), "SetUpNewSingleplayer",
-                [typeof(RunState), typeof(bool), typeof(DateTimeOffset?)])?.ReturnType == typeof(void) &&
+        bool hasServiceSetter = AccessTools.PropertySetter(typeof(RunManager), "NetService") != null;
+        SingleplayerReady = hasServiceSetter &&
+            AccessTools.Method(typeof(SaveManager), "DeleteCurrentRun", Type.EmptyTypes) != null &&
+            AccessTools.Method(typeof(SaveManager), "LoadRunSave", Type.EmptyTypes) != null &&
+            (nativeShape || AccessTools.Method(typeof(RunManager), "SetUpNewSingleplayer",
+            [typeof(RunState), typeof(bool), typeof(DateTimeOffset?)])?.ReturnType == typeof(void));
+        MultiplayerReady = hasCompatibleLobby && hasServiceSetter &&
+            AccessTools.Method(typeof(SaveManager), "DeleteCurrentMultiplayerRun", Type.EmptyTypes) != null &&
+            AccessTools.Method(typeof(SaveManager), "LoadAndCanonicalizeMultiplayerRunSave", [typeof(ulong)]) != null &&
             AccessTools.Method(typeof(RunManager), "SetUpNewMultiplayer",
                 [typeof(RunState), typeof(StartRunLobby), typeof(bool), typeof(DateTimeOffset?)])?.ReturnType == typeof(void);
-        if (!(nativeShape || preparedShape) || !hasRunFactory || !hasInternalStart || !hasCompatibleLobby ||
+        bool hasSetup = (SingleplayerReady || MultiplayerReady) &&
+            AccessTools.Method(typeof(NGame), "ReturnToMainMenu", Type.EmptyTypes)?.ReturnType == typeof(Task) &&
+            AccessTools.Method(typeof(RunManager), "CleanUp", [typeof(bool)]) != null &&
+            AccessTools.Property(typeof(RunManager), "HasRunEnded") != null &&
+            AccessTools.Property(typeof(SaveManager), "CurrentRunSaveTask")?.PropertyType == typeof(Task) &&
+            AccessTools.Method(typeof(SaveManager), "SaveRun", [typeof(AbstractRoom), typeof(bool)])?.ReturnType == typeof(Task) &&
+            AccessTools.Method(typeof(RunManager), "ToSave", [typeof(AbstractRoom)])?.ReturnType == typeof(SerializableRun) &&
+            AccessTools.Method(typeof(Player), "CreateForNewRun", [typeof(CharacterModel), typeof(UnlockState), typeof(ulong)]) != null &&
+            AccessTools.Method(typeof(ActModel), "GetRandomList", [typeof(Rng), typeof(UnlockState), typeof(bool)]) != null;
+        if (!(nativeShape || preparedShape) || !hasRunFactory || !hasInternalStart ||
             !hasChaoticRngConstructor || !hasNamedRngConstructor || !hasLossSettlement || !hasSetup)
         {
             reason = $"release {version} has incompatible runtime capabilities " +
@@ -92,25 +109,27 @@ internal static class GameCompatibility
         }
 
         StartProfile = nativeShape ? RunStartProfile.NativeCharacterSingleplayer : RunStartProfile.PreparedPlayerState;
-        reason = $"{StartProfile} (capability detection; CreateForNewRun={createRunParameterCount} args)";
+        reason = $"{StartProfile} (CreateForNewRun={createRunParameterCount}, solo={SingleplayerReady}, co-op={MultiplayerReady})";
         return true;
+    }
+
+    private static bool SingleplayerReady, MultiplayerReady;
+    public static bool SupportsRestart(bool multi) => multi ? MultiplayerReady : SingleplayerReady;
+
+    private static ConstructorInfo? LobbyConstructor()
+    {
+        Type[] common = [typeof(INetGameService), typeof(IStartRunLobbyListener), typeof(int)];
+        return AccessTools.Constructor(typeof(StartRunLobby), [typeof(GameMode), typeof(bool), ..common]) ??
+            AccessTools.Constructor(typeof(StartRunLobby), [typeof(GameMode), ..common]);
     }
 
     public static StartRunLobby CreateHiddenLobby(RestartPlan plan, INetGameService service)
     {
         var listener = DispatchProxy.Create<IStartRunLobbyListener, NoOpLobbyListener>();
-        var constructors = typeof(StartRunLobby).GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        object? lobby = null;
-        foreach (var constructor in constructors)
-        {
-            var parameters = constructor.GetParameters();
-            if (parameters.Length == 5 && parameters[0].ParameterType == typeof(GameMode) && parameters[1].ParameterType == typeof(bool))
-                lobby = constructor.Invoke([plan.NewState.GameMode, IsCustomGame(plan.NewState), service, listener, 4]);
-            else if (parameters.Length == 4 && parameters[0].ParameterType == typeof(GameMode))
-                lobby = constructor.Invoke([plan.NewState.GameMode, service, listener, 4]);
-            if (lobby != null) break;
-        }
-        var hidden = lobby as StartRunLobby ?? throw new MissingMethodException("Compatible StartRunLobby constructor");
+        var constructor = LobbyConstructor() ?? throw new MissingMethodException("Compatible StartRunLobby constructor");
+        var hidden = (StartRunLobby)constructor.Invoke(constructor.GetParameters().Length == 5
+            ? [plan.NewState.GameMode, IsCustomGame(plan.NewState), service, listener, 4]
+            : [plan.NewState.GameMode, service, listener, 4]);
         var playersProperty = AccessTools.Property(typeof(StartRunLobby), "Players")
             ?? throw new MissingMemberException("StartRunLobby.Players");
         var players = playersProperty.GetValue(hidden) as IList

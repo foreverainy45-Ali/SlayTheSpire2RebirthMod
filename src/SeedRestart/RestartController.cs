@@ -37,7 +37,9 @@ internal sealed class RestartController
     private readonly HashSet<ulong> _setup = [];
     private readonly HashSet<string> _closed = [];
     private bool _preparing, _readySent, _setupStarted, _startSent, _starting, _committed, _dropNative;
-    private bool _actionWasPaused, _combatWasPaused, _ownsPause;
+    private bool _ownsPause, _accepted, _approved, _cancelPending, _loaded, _shouldSave;
+    private readonly HashSet<ulong> _checked = [];
+    private LossSettlement _loss = new();
     private bool _failedAfterCommit;
     private string? _votePromptRequest;
     private DateTimeOffset _deadline;
@@ -46,7 +48,7 @@ internal sealed class RestartController
     private RunState? _observedState;
     private ulong _host;
     private bool _ticking;
-    internal bool IsCommitted => _committed;
+    internal bool IsCommitted => _accepted;
     internal bool DropOldNative => _dropNative;
     internal bool NativeLoadingOpen => _ui.NativeLoadingOpen;
     internal bool NativeVoteOpen => _ui.NativeVoteOpen;
@@ -119,7 +121,7 @@ internal sealed class RestartController
         }
         var manager = RunManager.Instance;
         var service = manager.NetService;
-        if (service == null || ReferenceEquals(service, _net) || _committed) return;
+        if (service == null || ReferenceEquals(service, _net) || _accepted || manager.DebugOnlyGetState() == null) return;
         if (_net != null) _net.UnregisterMessageHandler<RestartMessage>(Receive);
         if (_request != null) CancelLocal("当前对局已改变");
         _net = service;
@@ -136,7 +138,7 @@ internal sealed class RestartController
         {
             Bind();
             Log.Info($"[SeedRestart] Restart request entered; net={_net?.Type.ToString() ?? "none"}, popupAvailable={JmcConfirmationPopup.IsAvailable}.");
-            if (_committed) { NotifyBusySl(); return; }
+            if (_accepted) { NotifyBusySl(); return; }
             if (_pendingRequest != null) { Notice("已发出请求，正在等待房主响应"); return; }
             if (_request != null) { Render(); return; }
             var reason = Unavailable();
@@ -168,6 +170,16 @@ internal sealed class RestartController
 
     private string? Unavailable()
     {
+        try { return CheckAvailability(); }
+        catch (Exception e) { Log.Warn("[Rebirth] Preflight: " + e); return Unsupported; }
+    }
+
+    private string? CheckAvailability()
+    {
+#if RUNTIME_PROBE
+        RuntimeProbe.Fault("check");
+#endif
+        if (!ModEntry.Compatible || !GameCompatibility.SupportsRestart(IsMulti)) return Unsupported;
         var manager = RunManager.Instance;
         var state = manager.DebugOnlyGetState();
         if (state == null || GameCompatibility.ManagerFlag(manager, "HasRunEnded") || manager.IsCleaningUp || _net == null) return "当前不在可重开的对局中";
@@ -194,14 +206,18 @@ internal sealed class RestartController
         _ui.Close();
         _preview = false;
         var reason = Unavailable();
-        if (reason != null) { Notice(reason); return; }
+        if (reason != null) { RestartSettings.Message("当前无法换种重开", reason); return; }
         var message = new Envelope { Kind = MessageKind.Request, RequestId = Guid.NewGuid().ToString("N"),
             RunToken = RestartPlan.Token(RunManager.Instance.DebugOnlyGetState()), Initiator = _net!.NetId };
-        if (IsHost) BeginVote(message, _net.NetId);
+        if (IsHost) BeginCheck(message, _net.NetId);
         else { _pendingRequest = message; _deadline = Now.AddSeconds(10); Send(message); }
     }
 
-    private void BeginVote(Envelope request, ulong sender)
+    private const string CheckFailed = "联机兼容性检查失败或超时，已取消重开，本局不受影响。";
+    private const string Unsupported = "当前游戏接口与 Rebirth 不兼容，已取消重开，本局不受影响。";
+    private bool Checking => _request?.Kind == MessageKind.Check;
+
+    private void BeginCheck(Envelope request, ulong sender)
     {
         if (!CurrentMembers().Contains(sender) || _closed.Contains(request.RequestId)) return;
         string? reason = _request != null ? "已有另一轮重开投票" : Unavailable();
@@ -214,12 +230,63 @@ internal sealed class RestartController
             else Notice(reason);
             return;
         }
-        _ballot = new(request.RequestId, request.RunToken, CurrentMembers(), sender, Now, RestartSettings.EffectiveVoteSeconds);
-        _request = request with { Kind = MessageKind.Ballot, Members = _ballot.Members.Order().ToArray(), Votes = [sender], Initiator = sender,
-            VoteSeconds = RestartSettings.EffectiveVoteSeconds, VotingDeadlineUnixMs = _ballot.Deadline.ToUnixTimeMilliseconds() };
         _observedState = RunManager.Instance.DebugOnlyGetState();
-        _deadline = _ballot.Deadline;
+        _request = new Envelope { Kind = MessageKind.Check, RequestId = request.RequestId, RunToken = request.RunToken,
+            Members = CurrentMembers(), Initiator = sender, VoteSeconds = RestartSettings.EffectiveVoteSeconds };
+        _deadline = Now.AddSeconds(10);
+        _checked.Add(_net!.NetId);
         Broadcast(_request);
+        TryOpenVote();
+        Render();
+    }
+
+    private void TryOpenVote()
+    {
+        if (!Checking || !_checked.SetEquals(_request!.Members)) return;
+        if (Now >= _deadline) { Abort(CheckFailed); return; }
+        _ballot = new(_request.RequestId, _request.RunToken, _request.Members, _request.Initiator, Now, _request.VoteSeconds);
+        _deadline = _ballot.Deadline;
+        _request = _request with { Kind = MessageKind.Ballot, VotingDeadlineUnixMs = _deadline.ToUnixTimeMilliseconds() };
+        PublishVotes();
+    }
+
+    private void PublishVotes()
+    {
+        _request = _request! with { Votes = _ballot!.Votes.Order().ToArray() };
+        if (!_ballot.Accepted) { Broadcast(_request); return; }
+
+        // The last vote and the decision are handled in one host callback, before any
+        // seed generation or setup that can throw. Never let a later cancel undo it.
+        _accepted = true;
+        _shouldSave = RunManager.Instance.ShouldSave;
+        Broadcast(Message(MessageKind.Accepted));
+        bool daily = _observedState!.GameMode == GameMode.Daily;
+        string oldSeed = _observedState.Rng.StringSeed;
+        string seed = daily ? oldSeed : RestartPlan.NewSeed(oldSeed);
+        if (!_ballot.BeginPrepare(seed, oldSeed, Now, allowSameSeed: daily))
+            throw new InvalidOperationException("Could not prepare accepted restart");
+        _request = _request with { Seed = seed, Acts = RestartPlan.ActsForRestart(_observedState, seed, IsMulti) };
+        Broadcast(Message(MessageKind.Prepare));
+        StartPrepare();
+    }
+
+    private void CheckClient(Envelope e)
+    {
+        if (_request != null || !e.Members.Contains(_net!.NetId) || !e.Members.Contains(e.Initiator)) return;
+        bool ownRequest = _pendingRequest?.RequestId == e.RequestId;
+        if (e.Initiator == _net.NetId && !ownRequest) return;
+        _pendingRequest = null;
+        _observedState = RunManager.Instance.DebugOnlyGetState();
+        _request = e;
+        _deadline = Now.AddSeconds(12);
+        if (Unavailable() != null || !e.Members.ToHashSet().SetEquals(CurrentMembers()) ||
+            e.RunToken != RestartPlan.Token(_observedState))
+        {
+            Abort(CheckFailed);
+            return;
+        }
+        _approved = ownRequest;
+        Send(Message(MessageKind.Compatible));
         Render();
     }
 
@@ -244,73 +311,78 @@ internal sealed class RestartController
         try
         {
             if (_net == null || !_net.IsConnected || _closed.Contains(e.RequestId)) return;
+            if (_request != null && e.Kind == MessageKind.Request && _request.RequestId == e.RequestId) return;
             if (!IsHost && sender == _host && e.Kind == MessageKind.RequestRejected && e.RequestId == _pendingRequest?.RequestId)
             {
                 _pendingRequest = null;
-                Notice(e.Detail);
+                if (e.Detail == Unsupported) RestartSettings.Message("当前无法换种重开", Unsupported);
+                else Notice(e.Detail);
                 return;
             }
-            if (e.Kind == MessageKind.Request) { if (IsHost) BeginVote(e, sender); return; }
+            if (_failedAfterCommit) return;
+            if (e.Kind == MessageKind.Request)
+            {
+                if (IsHost && !_accepted && e.Initiator == sender) BeginCheck(e, sender);
+                return;
+            }
+            if (!IsHost && sender == _host && e.Kind == MessageKind.Check) { CheckClient(e); return; }
+            if (_request == null || e.RequestId != _request.RequestId || e.RunToken != _request.RunToken ||
+                !_request.Members.Contains(sender)) return;
             if (IsHost)
             {
-                if (_request == null || e.RequestId != _request.RequestId || e.RunToken != _request.RunToken || !_request.Members.Contains(sender)) return;
                 switch (e.Kind)
                 {
-                    case MessageKind.Vote:
+                    case MessageKind.Compatible when Checking:
+                        if (_checked.Add(sender)) TryOpenVote();
+                        break;
+                    case MessageKind.Vote when !Checking && !_accepted:
                         if (_ballot!.Vote(e.RequestId, sender, e.Approve, Now))
                         {
                             if (_ballot.Phase == RestartPhase.Failed) { Abort(_ballot.Failure!); return; }
-                            _request = _request with { Votes = _ballot.Votes.Order().ToArray() };
-                            Broadcast(_request);
+                            PublishVotes();
                         }
                         break;
-                    case MessageKind.Ready: if (_ballot!.Phase == RestartPhase.Preparing) _ballot.Ready(e.RequestId, sender, Now); break;
+                    case MessageKind.Ready when _accepted:
+                        _ballot!.Ready(e.RequestId, sender, Now);
+                        break;
                     case MessageKind.SetupReady: if (_committed && !_startSent) _setup.Add(sender); break;
-                    case MessageKind.Loaded: if (_committed) _ballot!.MarkLoaded(e.RequestId, sender); break;
-                    case MessageKind.Cancel:
-                    case MessageKind.Fail: Abort(string.IsNullOrEmpty(e.Detail) ? "玩家取消或未能准备新局" : e.Detail); break;
+                    case MessageKind.Loaded: if (_committed && _startSent) _ballot!.MarkLoaded(e.RequestId, sender); break;
+                    case MessageKind.Cancel when !_accepted:
+                    case MessageKind.Fail: Abort(string.IsNullOrEmpty(e.Detail) ? CheckFailed : e.Detail); break;
                 }
             }
             else
             {
-                if (sender != _host) return;
-                if (e.Kind == MessageKind.Ballot)
+                if (sender != _host || !e.Members.SequenceEqual(_request.Members) || e.Initiator != _request.Initiator) return;
+                switch (e.Kind)
                 {
-                    if (_committed || (_request != null && _request.RequestId != e.RequestId)) return;
-                    if (e.RunToken != RestartPlan.Token(RunManager.Instance.DebugOnlyGetState()) ||
-                        !e.Members.ToHashSet().SetEquals(CurrentMembers()) || !e.Members.Contains(_net.NetId)) return;
-                    if (_request == null)
-                    {
-                        if (_sl.IsBusy) { Send(e with { Kind = MessageKind.Cancel, Detail = "快速 SL 正在执行" }); return; }
-                        _observedState = RunManager.Instance.DebugOnlyGetState();
-                        if (e.VotingDeadlineUnixMs == 0) return;
-                        _deadline = DateTimeOffset.FromUnixTimeMilliseconds(e.VotingDeadlineUnixMs);
-                    }
-                    _request = e;
-                    if (_pendingRequest?.RequestId == e.RequestId) _pendingRequest = null;
-                }
-                else
-                {
-                    if (_request == null || e.RequestId != _request.RequestId || e.RunToken != _request.RunToken) return;
-                    switch (e.Kind)
-                    {
-                        case MessageKind.Prepare:
-                            if (_preparing || _committed || !_request.Votes.Contains(_net.NetId)) return;
-                            _request = e;
-                            StartPrepare();
-                            break;
-                        case MessageKind.Commit:
-                            if (_readySent && !_committed) CommitLocal();
-                            break;
-                        case MessageKind.Start:
-                            if (_committed && _setupStarted && !_starting && _setup.Contains(_net.NetId)) StartLocal();
-                            break;
-                        case MessageKind.Complete:
-                            if (_committed && _starting && RunManager.Instance.DebugOnlyGetState()?.Rng.StringSeed == _request.Seed) CompleteLocal();
-                            break;
-                        case MessageKind.Cancel:
-                        case MessageKind.Fail: CancelLocal(e.Detail); break;
-                    }
+                    case MessageKind.Ballot when !_accepted:
+                        if (!e.Votes.Contains(e.Initiator) || e.VotingDeadlineUnixMs == 0) return;
+                        if (Checking) _deadline = Now.AddSeconds(e.VoteSeconds + 2);
+                        _request = e;
+                        break;
+                    case MessageKind.Accepted when !_accepted && _approved && !Checking:
+                        if (!e.Members.ToHashSet().SetEquals(e.Votes)) return;
+                        _accepted = true;
+                        _shouldSave = RunManager.Instance.ShouldSave;
+                        _request = e;
+                        _deadline = Now.AddSeconds(30);
+                        break;
+                    case MessageKind.Prepare when _accepted && !_preparing:
+                        _request = e;
+                        StartPrepare();
+                        break;
+                    case MessageKind.Commit:
+                        if (_readySent && !_committed) CommitLocal();
+                        break;
+                    case MessageKind.Start:
+                        if (_committed && _setupStarted && !_starting && _setup.Contains(_net.NetId)) StartLocal();
+                        break;
+                    case MessageKind.Complete:
+                        if (_loaded && RunManager.Instance.DebugOnlyGetState()?.Rng.StringSeed == _request.Seed) CompleteLocal();
+                        break;
+                    case MessageKind.Cancel when !_accepted:
+                    case MessageKind.Fail: CancelLocal(e.Detail); break;
                 }
             }
             Render();
@@ -320,16 +392,33 @@ internal sealed class RestartController
 
     private void Vote(bool yes)
     {
-        if (_request == null || _preparing || _committed) return;
-        if (IsHost)
+        if (_request == null || Checking || _accepted || _cancelPending) return;
+        try
         {
-            _ballot!.Vote(_request.RequestId, _net!.NetId, yes, Now);
-            if (!yes) { Abort("玩家拒绝了重开请求"); return; }
-            _request = _request with { Votes = _ballot.Votes.Order().ToArray() };
-            Broadcast(_request);
+            if (IsHost)
+            {
+                if (!_ballot!.Vote(_request.RequestId, _net!.NetId, yes, Now)) return;
+                if (!yes) { Abort("玩家拒绝了重开请求"); return; }
+                PublishVotes();
+            }
+            else
+            {
+                _approved |= yes;
+                _cancelPending = !yes;
+                Send(Message(MessageKind.Vote) with { Approve = yes });
+            }
+            Render();
         }
-        else Send(Message(MessageKind.Vote) with { Approve = yes });
-        Render();
+        catch (Exception e) { Error(e); }
+    }
+
+    private void RequestCancel()
+    {
+        if (_accepted || _cancelPending || _request == null) return;
+        if (IsHost) { Abort("发起人取消了重开"); return; }
+        _cancelPending = true;
+        try { Send(Message(MessageKind.Cancel) with { Detail = "发起人取消了重开" }); }
+        catch (Exception e) { Error(e); }
     }
 
     private async Task PromptForVoteAsync(string requestId)
@@ -352,6 +441,7 @@ internal sealed class RestartController
         catch (Exception e)
         {
             Log.Error("[SeedRestart] 显示多人确认框失败：" + e);
+            if (_request?.RequestId == requestId) Abort(Unsupported);
             return;
         }
         finally
@@ -368,15 +458,17 @@ internal sealed class RestartController
         _ticking = true;
         try
         {
+            if (_failedAfterCommit) return;
             // NRun normally pumps networking. Keep it alive during the scene-free setup gap.
             if (_committed && (NRun.Instance == null || !NRun.Instance.IsInsideTree())) _net?.Update();
-            if (!_committed) Bind();
+            if (!_accepted) Bind();
             if (_pendingRequest != null && Now >= _deadline)
             {
                 _closed.Add(_pendingRequest.RequestId);
-                Send(_pendingRequest with { Kind = MessageKind.Cancel, Detail = "等待房主响应超时" });
+                var expired = _pendingRequest;
                 _pendingRequest = null;
-                Notice("等待房主响应超时，请重试");
+                Send(expired with { Kind = MessageKind.Cancel, Detail = "等待房主响应超时" });
+                RestartSettings.Message("当前无法换种重开", CheckFailed);
             }
             if (_request == null || _failedAfterCommit) return;
             if (!_net!.IsConnected) { CancelLocal("联机连接已断开"); return; }
@@ -396,22 +488,11 @@ internal sealed class RestartController
             if (Now >= _deadline)
             {
                 Diagnostic("timeout");
-                Abort(_committed ? "新局加载超时，请保留恢复文件和日志" : _preparing
-                    ? "等待安全切换超时：" + (_waitReason ?? "等待其他玩家准备") : "投票超时，未全员同意");
+                Abort(Checking ? CheckFailed : _accepted ? "等待新局加载超时" : "投票超时，未全员同意");
                 return;
             }
-            if (IsHost && !_preparing && !_committed && _ballot!.Votes.SetEquals(_ballot.Members))
-            {
-                bool daily = _observedState!.GameMode == GameMode.Daily;
-                string seed = daily ? _observedState.Rng.StringSeed : RestartPlan.NewSeed(_observedState.Rng.StringSeed);
-                if (_ballot.BeginPrepare(seed, _observedState.Rng.StringSeed, Now, allowSameSeed: daily))
-                {
-                    _request = _request with { Seed = seed, Acts = RestartPlan.ActsForRestart(_observedState, seed, IsMulti) };
-                    Broadcast(Message(MessageKind.Prepare));
-                    StartPrepare();
-                }
-            }
             if (_preparing && !_readySent && !_committed) TryReady();
+            if (_failedAfterCommit || _request == null) return;
             if (IsHost && _preparing && !_committed && _ballot!.Commit(Now))
             {
                 Broadcast(Message(MessageKind.Commit));
@@ -438,9 +519,12 @@ internal sealed class RestartController
     {
         if (_sl.IsBusy) { Abort("快速 SL 正在执行"); return; }
         _preparing = true;
+#if RUNTIME_PROBE
+        RuntimeProbe.Fault("prepare");
+#endif
         _currentQuote = RestartSettings.ShowQuotes ? _quotes.Next() : null;
         _waitReason = null;
-        _deadline = Now.AddSeconds(15);
+        _deadline = Now.AddSeconds(30);
         _plan = RestartPlan.Create(_observedState!, _request!.Seed, _request.Acts, IsMulti);
         Diagnostic("preparing");
     }
@@ -455,8 +539,6 @@ internal sealed class RestartController
         { WaitFor($"动作 {action.GetType().Name} 尚未完成（{action.State}）"); return; }
         if (!_ownsPause)
         {
-            _actionWasPaused = manager.ActionExecutor.IsPaused;
-            _combatWasPaused = CombatManager.Instance.IsPaused;
             manager.ActionExecutor.Pause();
             CombatManager.Instance.Pause();
             _ownsPause = true;
@@ -475,22 +557,24 @@ internal sealed class RestartController
     {
         Diagnostic("commit");
         _committed = true;
-        _deadline = Now.AddSeconds(60);
+        _deadline = Now.AddSeconds(30);
         _setupStarted = true;
-        _ = SetupLocalAsync();
+        _ = SetupLocalAsync(_loss);
     }
 
-    private async Task SetupLocalAsync()
+    private async Task SetupLocalAsync(LossSettlement attempt)
     {
         try
         {
             await _game.ToSignal(_game.GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (_failedAfterCommit || attempt != _loss) return;
             var manager = RunManager.Instance;
             string? lobby = _net!.GetRawLobbyIdentifier();
             // A reroll is a real loss, not an unrecorded reset or an abandoned-history entry.
             // OnEnded(false) synchronously updates progress, creates run history and deletes
             // the old autosave before the fresh seed is installed.
-            GameCompatibility.EndRunAsLoss(manager);
+            RecordLoss();
+            if (!_loss.Attempted) throw new InvalidOperationException("Original run unavailable");
             GameCompatibility.PrepareDreadRotation(_plan!.NewState, _net.NetId, IsMulti);
             // Native CleanUp does not dispose these services in v0.113.1. They would
             // otherwise leave old-run listeners on a connection that is being reused.
@@ -506,7 +590,7 @@ internal sealed class RestartController
             finally { RestartPlan.SetNetService(_net); }
             _game.RootSceneContainer.SetCurrentScene(new Control());
             await _game.ToSignal(_game.GetTree(), SceneTree.SignalName.ProcessFrame);
-            if (_failedAfterCommit) return;
+            if (_failedAfterCommit || attempt != _loss) return;
             if (!_net.IsConnected || lobby != _net.GetRawLobbyIdentifier()) throw new InvalidOperationException("联机会话未保持");
             if (IsMulti)
             {
@@ -531,43 +615,53 @@ internal sealed class RestartController
             _setup.Add(_net.NetId);
             if (!IsHost) Send(Message(MessageKind.SetupReady));
         }
-        catch (Exception e) { Error(e); }
+        catch (Exception e) { if (attempt == _loss) Error(e); }
     }
 
     private void StartLocal()
     {
         _starting = true;
+        _deadline = Now.AddSeconds(90);
         _dropNative = false;
         _net!.SetBufferMessages(true);
-        _ = StartLocalAsync();
+        _ = StartLocalAsync(_loss);
     }
 
-    private async Task StartLocalAsync()
+    private async Task StartLocalAsync(LossSettlement attempt)
     {
         try
         {
+#if RUNTIME_PROBE
+            RuntimeProbe.Fault("start");
+#endif
             var plan = _plan ?? throw new InvalidOperationException("重开计划已丢失");
             if (GameCompatibility.UsesNativeSingleplayerStart && !IsMulti)
-                _plan = plan with { NewState = await GameCompatibility.StartNativeSingleplayer(_game, plan) };
+            {
+                var state = await GameCompatibility.StartNativeSingleplayer(_game, plan);
+                if (_failedAfterCommit || attempt != _loss) return;
+                _plan = plan with { NewState = state };
+            }
             else
             {
                 var start = AccessTools.Method(typeof(NGame), "StartRun", [typeof(RunState)])
                     ?? throw new MissingMethodException("NGame.StartRun");
                 await (Task)start.Invoke(_game, [plan.NewState])!;
             }
-            if (_failedAfterCommit) return;
+            if (_failedAfterCommit || attempt != _loss) return;
             RunManager.Instance.ActionExecutor.Pause();
             CombatManager.Instance.Pause();
             await SaveManager.Instance.SaveRun(null, true);
+            if (_failedAfterCommit || attempt != _loss) return;
             if (IsHost && _plan.ShouldSave)
             {
                 var saved = IsMulti ? SaveManager.Instance.LoadAndCanonicalizeMultiplayerRunSave(_net!.NetId) : SaveManager.Instance.LoadRunSave();
                 if (!saved.Success || saved.SaveData?.SerializableRng.Seed != _request!.Seed)
                     throw new IOException("新局自动存档未确认写入；保留恢复副本");
             }
+            _loaded = true;
             if (IsHost) _ballot!.MarkLoaded(_request!.RequestId, _net!.NetId); else Send(Message(MessageKind.Loaded));
         }
-        catch (Exception e) { Error(e); }
+        catch (Exception e) { if (attempt == _loss) Error(e); }
     }
 
     private void CompleteLocal()
@@ -583,46 +677,128 @@ internal sealed class RestartController
         _ui.Close();
     }
 
+    private void RecordLoss()
+    {
+        var manager = RunManager.Instance;
+        if (_observedState == null || !ReferenceEquals(manager.DebugOnlyGetState(), _observedState) ||
+            GameCompatibility.ManagerFlag(manager, "HasRunEnded")) return;
+        _loss.Record(() =>
+        {
+            GameCompatibility.EndRunAsLoss(manager);
+#if RUNTIME_PROBE
+            RuntimeProbe.Fault("settlement");
+#endif
+        });
+    }
+
     private void Abort(string reason)
     {
-        if (_request == null) return;
-        if (IsHost) Broadcast(Message(_committed ? MessageKind.Fail : MessageKind.Cancel) with { Detail = reason });
-        else Send(Message(_committed ? MessageKind.Fail : MessageKind.Cancel) with { Detail = reason });
-        CancelLocal(reason);
+        if (_request == null || _failedAfterCommit) return;
+        try
+        {
+            if (IsMulti && _net!.IsConnected)
+                Send(Message(_accepted ? MessageKind.Fail : MessageKind.Cancel) with { Detail = reason });
+        }
+        catch (Exception e) { Log.Warn("[Rebirth] Failed to notify peers: " + e); }
+        finally { CancelLocal(reason); }
     }
 
     private void CancelLocal(string reason)
     {
-        Log.Warn("[SeedRestart] " + reason);
-        if (_votePromptRequest != null && NModalContainer.Instance?.OpenModal != null)
-            NModalContainer.Instance.Clear();
-        if (_committed)
+        Log.Warn("[Rebirth] " + reason);
+        if (_accepted)
         {
+            if (_failedAfterCommit) return;
             _failedAfterCommit = true;
             _dropNative = false;
-            RunManager.Instance.ActionExecutor?.Pause();
-            CombatManager.Instance.Pause();
-            _ui.Show("failure", ModText.English
-                ? $"Sync failed: {ModText.T(reason)}\nStopped. Keep your logs and recovery file:\n{_recovery}"
-                : "新局同步失败：" + reason + "\n已停止继续操作。请保留游戏日志及恢复文件：\n" + _recovery);
+            _ = ReturnAfterFailure();
             return;
         }
-        if (_ownsPause && ReferenceEquals(RunManager.Instance.DebugOnlyGetState(), _observedState))
-        {
-            if (!_actionWasPaused) RunManager.Instance.ActionExecutor.Unpause();
-            if (!_combatWasPaused) CombatManager.Instance.Unpause();
-        }
-        // Do not discard incoming old-run messages before commit; see the message guard.
-        CleanupRecovery();
+        if (_votePromptRequest != null && NModalContainer.Instance?.OpenModal != null)
+            NModalContainer.Instance.Clear();
         Reset();
         _ui.Close();
-        // A notification above QuickSL's own modal would prevent the user voting on SL.
-        if (!reason.Contains("快速 SL", StringComparison.Ordinal) && !_sl.IsBusy) Notice(reason);
+        if (reason.Contains("快速 SL", StringComparison.Ordinal) || _sl.IsBusy) return;
+        if (reason is CheckFailed or Unsupported) RestartSettings.Message("当前无法换种重开", reason);
+        else Notice(reason);
+    }
+
+    private async Task ReturnAfterFailure()
+    {
+        // Do not throw back into Godot, including when the original error came from a
+        // save, a disconnected transport or a disposed scene.
+        static void Attempt(Action action)
+        {
+            try { action(); }
+            catch (Exception e) { Log.Error("[Rebirth] Failure cleanup: " + e); }
+        }
+
+        var service = _net;
+        bool host = IsHost, multi = IsMulti;
+        var manager = RunManager.Instance;
+        bool OwnsRun() => manager.DebugOnlyGetState() is not { } state ||
+            ReferenceEquals(state, _observedState) || ReferenceEquals(state, _plan?.NewState) ||
+            (_starting && !multi && GameCompatibility.UsesNativeSingleplayerStart && state.Rng.StringSeed == _request?.Seed);
+        try
+        {
+            Attempt(_ui.Close);
+            Attempt(RecordLoss);
+            Attempt(() => service?.SetBufferMessages(false));
+            await _game.ToSignal(_game.GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (OwnsRun() && _game.MainMenu == null)
+            {
+                // Wait for an in-flight save before removing an incomplete run. Never
+                // touch a client's unrelated multiplayer save or replay a partial loss.
+                if (SaveManager.Instance.CurrentRunSaveTask is { IsCompleted: false } save)
+                {
+                    try { await save.WaitAsync(TimeSpan.FromSeconds(10)); }
+                    catch (Exception e) { Log.Warn("[Rebirth] Save during teardown: " + e); }
+                }
+                if (OwnsRun() && host && _shouldSave)
+                    Attempt(() =>
+                    {
+                        if (multi) SaveManager.Instance.DeleteCurrentMultiplayerRun();
+                        else SaveManager.Instance.DeleteCurrentRun();
+                    });
+                if (OwnsRun() && _game.MainMenu == null)
+                {
+                    try { await _game.ReturnToMainMenu(); }
+                    catch (Exception e)
+                    {
+                        Log.Error("[Rebirth] Native cleanup: " + e);
+                        if (_game.MainMenu == null && manager.DebugOnlyGetState() == null)
+                            await _game.ReturnToMainMenu();
+                    }
+                }
+            }
+        }
+        catch (Exception e) { Log.Error("[Rebirth] Return to menu: " + e); }
+        finally
+        {
+            Attempt(() => { if (multi && service?.IsConnected == true) service.Disconnect(NetError.Quit); });
+            Attempt(() => { if (multi) service?.UnregisterMessageHandler<RestartMessage>(Receive); });
+            _net = null;
+            Reset();
+        }
+        try
+        {
+            for (int i = 0; i < 300 && (_game.MainMenu == null || _game.Transition.InTransition); i++)
+                await _game.ToSignal(_game.GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (multi && NModalContainer.Instance?.OpenModal?.GetType().Name == "NErrorPopup")
+                NModalContainer.Instance.Clear();
+            if (RunManager.Instance.DebugOnlyGetState() == null)
+                await JmcConfirmationPopup.ShowMessageAsync(ModText.T("Rebirth · 重开失败"),
+                    ModText.T("新局开始失败，请手动重开。"), ModText.T("知道了"), true, typeof(RestartController).Assembly);
+        }
+        catch (Exception e) { Log.Error("[Rebirth] Failure dialog: " + e); }
     }
 
     private void Reset()
     {
         if (_request != null) { if (_closed.Count > 128) _closed.Clear(); _closed.Add(_request.RequestId); }
+        _accepted = _approved = _cancelPending = _loaded = _shouldSave = false;
+        _loss = new();
+        _checked.Clear();
         _request = null; _pendingRequest = null; _ballot = null; _plan = null; _setup.Clear();
         _preparing = _readySent = _setupStarted = _startSent = _starting = _committed = _dropNative = _ownsPause = _failedAfterCommit = false;
         _votePromptRequest = null;
@@ -648,7 +824,7 @@ internal sealed class RestartController
             _closed.Add(_pendingRequest.RequestId);
             _pendingRequest = null;
         }
-        if (_request != null && !_committed) Abort("快速 SL 已开始，取消换种请求");
+        if (_request != null && !_accepted) Abort("快速 SL 已开始，取消换种请求");
     }
     public void NotifyBusySl() => Log.Info("[SeedRestart] 新局正在切换，请加载完成后再使用快速 SL。");
     private void WaitFor(string reason)
@@ -674,14 +850,14 @@ internal sealed class RestartController
     private void Error(Exception e)
     {
         Log.Error("[SeedRestart] " + e);
-        if (_request != null) Abort("重开失败：" + (e.InnerException?.Message ?? e.Message));
-        else Notice("重开失败：" + e.Message);
+        if (_request != null) Abort(_accepted ? "新局开始失败，请手动重开。" : Unsupported);
+        else RestartSettings.Message("当前无法换种重开", Unsupported);
     }
 
     private void Render()
     {
         if (_request == null || _failedAfterCommit) return;
-        if (_committed || _preparing)
+        if (_accepted)
         {
             string status = !_committed
                 ? (IsMulti ? "正在准备新局，等待安全切换…" : "正在准备新局，请稍候…")
@@ -691,7 +867,14 @@ internal sealed class RestartController
             _ui.ShowLoading(ModText.T(status), _currentQuote);
             return;
         }
-        if (!_request.Votes.Contains(_net!.NetId) && _request.Initiator != _net.NetId)
+        if (_cancelPending || Checking)
+        {
+            if (_cancelPending) _ui.ShowLoading(ModText.T("正在等待房主确认取消…"), null);
+            else if (_request.Initiator == _net!.NetId)
+                _ui.ShowVoteWaiting("vote-check", ModText.T("正在检查联机兼容性…"), ModText.T("取消请求"), RequestCancel);
+            return;
+        }
+        if (!_approved && !_request.Votes.Contains(_net!.NetId) && _request.Initiator != _net.NetId)
         {
             _ = PromptForVoteAsync(_request.RequestId);
             return;
@@ -702,9 +885,34 @@ internal sealed class RestartController
               string.Join("  ", _request.Members.Select((id, i) => $"P{i + 1}: {(_request.Votes.Contains(id) ? "Yes" : "Waiting")}"))
             : $"{(IsDaily ? "请求以当日固定种子重开" : "请求以新随机种子重开")}\n同意 {_request.Votes.Length}/{_request.Members.Length}　剩余 {seconds} 秒\n" +
             string.Join("　", _request.Members.Select((id, i) => $"玩家{i + 1}：{(_request.Votes.Contains(id) ? "同意" : "等待")}"));
-        if (_request.Initiator == _net!.NetId) _ui.ShowVoteWaiting("vote-own", text, ModText.T("取消请求"), () => Abort("发起人取消了重开"));
-        else if (_request.Votes.Contains(_net.NetId)) _ui.ShowVoteWaiting("vote-wait", text, ModText.T("拒绝并取消"), () => Vote(false));
+        if (_request.Initiator == _net!.NetId) _ui.ShowVoteWaiting("vote-own", text, ModText.T("取消请求"), RequestCancel);
+        else if (_approved || _request.Votes.Contains(_net.NetId)) _ui.ShowVoteWaiting("vote-wait", text, ModText.T("拒绝并取消"), () => Vote(false));
         else _ui.Show("vote", text, (ModText.T("同意"), () => Vote(true)), (ModText.T("拒绝"), () => Vote(false)));
+    }
+
+    // The vanilla disconnect dialog would race our own return and cover the
+    // manual restart message. Keep all other disconnect paths untouched.
+    [HarmonyPatch]
+    private static class AcceptedDisconnect
+    {
+        private static MethodBase? TargetMethod() =>
+            AccessTools.Method(typeof(RunManager), "ReturnToMainMenuWithError", [typeof(NetErrorInfo)]);
+
+        private static bool Prepare() => TargetMethod() is MethodInfo method && method.ReturnType == typeof(Task);
+
+        private static bool Prefix(RunManager __instance, ref Task __result)
+        {
+            var c = ModEntry.Controller;
+            if (c is not { _accepted: true, IsMulti: true } || !ReferenceEquals(__instance.NetService, c._net))
+                return true;
+            __result = Task.CompletedTask;
+            var attempt = c._loss;
+            Callable.From(() =>
+            {
+                if (c._loss == attempt && c._accepted && !c._failedAfterCommit) c.CancelLocal("联机连接已断开");
+            }).CallDeferred();
+            return false;
+        }
     }
 
     [HarmonyPatch(typeof(NetMessageBus), nameof(NetMessageBus.SendMessageToAllHandlers))]
@@ -713,7 +921,7 @@ internal sealed class RestartController
         static bool Prefix(INetMessage message)
         {
             var c = ModEntry.Controller;
-            // Never suppress another Mod's messages. The preparation phase remains reversible;
+            // Never suppress another Mod's messages. The old run is still active during preparation;
             // dropping is restricted to committed teardown, before the all-setup barrier.
             return c is not { _committed: true, _dropNative: true } || !message.ShouldBuffer ||
                 message.GetType().Assembly != typeof(RunManager).Assembly;

@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>SeedRestart</AssemblyName>
-    <Version>0.6.2</Version>
+    <Version>0.7.0</Version>
     <Sts2Dir Condition="'$(Sts2Dir)' == ''">I:\SteamLibrary\steamapps\common\Slay the Spire 2</Sts2Dir>
     <GameLib>$(Sts2Dir)\data_sts2_windows_x86_64</GameLib>
     <JmcModLibDir Condition="'$(JmcModLibDir)' == ''">I:\SteamLibrary\steamapps\workshop\content\2868840\3747526103</JmcModLibDir>
@@ -16,8 +16,7 @@
     <Reference Include="GodotSharp"><HintPath>$(GameLib)\GodotSharp.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(GameLib)\0Harmony.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="JmcModLib"><HintPath>$(JmcModLibDir)\JmcModLib.Runtime.dll</HintPath><Private>false</Private></Reference>
-    <Compile Include="..\SeedRestart.Core\RestartBallot.cs" Link="Core\RestartBallot.cs" />
-    <Compile Include="..\SeedRestart.Core\QuoteCatalog.cs" Link="Core\QuoteCatalog.cs" />
+    <Compile Include="..\SeedRestart.Core\*.cs" Link="Core\%(Filename)%(Extension)" />
     <None Update="SeedRestart.quotes.cfg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

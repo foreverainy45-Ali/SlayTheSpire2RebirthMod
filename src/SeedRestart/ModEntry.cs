@@ -14,11 +14,12 @@ namespace SeedRestart;
 [ModInitializer(nameof(Initialize))]
 public static class ModEntry
 {
-    internal const string Version = "0.6.2";
+    internal const string Version = Core.RestartCompatibility.Version;
     private static string? _compatibility;
     internal static string CompatibilityStatus => _compatibility == null ? ModText.T("尚未检查") :
         ModText.T(_compatible ? "接口检查通过：" : "功能停用：") + _compatibility;
     private static bool _compatible;
+    internal static bool Compatible => _compatible;
     internal static readonly Harmony Harmony = new("Foreverain.SeedRestart");
     internal static RestartController? Controller;
 #if RUNTIME_PROBE
@@ -34,13 +35,25 @@ public static class ModEntry
         ModRegistry.Register("SeedRestart", "Rebirth", Version, Assembly.GetExecutingAssembly())
             .WithConfigStorage(new JsonConfigStorage(RestartSettings.UserDirectory)).Done();
         RegisterMenuButton();
+        try { Network.RoomCompatibility.Install(); }
+        catch (Exception e) { Log.Warn("[Rebirth] Using native room checks: " + e); }
         if (!_compatible)
         {
             Log.Warn($"[SeedRestart] Unsupported game {version}; no gameplay patches installed: {compatibility}.");
             return;
         }
-        Harmony.PatchAll(Assembly.GetExecutingAssembly());
-        EnsureController();
+        try
+        {
+            Harmony.PatchAll(Assembly.GetExecutingAssembly());
+            EnsureController();
+        }
+        catch (Exception e)
+        {
+            _compatible = false;
+            _compatibility = e.GetType().Name;
+            Log.Error("[Rebirth] Gameplay setup disabled: " + e);
+            return;
+        }
         Log.Info($"[SeedRestart] {Version} loaded for game {version}; runtime profile={compatibility}. Official and public-beta start paths remain isolated; QuickSL files/configuration untouched.");
     }
 

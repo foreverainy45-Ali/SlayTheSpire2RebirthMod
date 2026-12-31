@@ -1,3 +1,5 @@
+using System.Text.Json;
+using SeedRestart.Network;
 using QuickSL.Core;
 using SeedRestart;
 using SeedRestart.Core;
@@ -11,6 +13,13 @@ void Check(bool condition, string name)
     passed++;
 }
 RestartBallot New(params ulong[] members) => new("request", "run", members, members[0], now);
+
+var projectDir = Path.Combine("src", "SeedRestart");
+using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(projectDir, "SeedRestart.json")));
+var project = System.Xml.Linq.XDocument.Load(Path.Combine(projectDir, "SeedRestart.csproj"));
+Check(manifest.RootElement.GetProperty("version").GetString() == RestartCompatibility.Version &&
+    project.Descendants("Version").Single().Value == RestartCompatibility.Version,
+    "manifest, build, UI and wire version agree");
 
 var b = New(1, 2, 3, 4);
 Check(!b.BeginPrepare("new", "old", now), "initiator alone cannot restart a four-player run");
@@ -44,7 +53,7 @@ Check(!b.CheckMembers([1]) && b.Phase == RestartPhase.Failed, "disconnect cannot
 b = New(1, 2);
 b.Vote("request", 2, true, now);
 b.BeginPrepare("new", "old", now);
-Check(b.Tick(now.AddSeconds(15)), "preparation timeout aborts before commit");
+Check(!b.Tick(now.AddSeconds(29)) && b.Tick(now.AddSeconds(30)) && b.Accepted, "preparation timeout preserves unanimous decision");
 b = New(1, 2);
 Check(!b.Vote("request", 2, true, now.AddSeconds(30)), "late consent rejected without relying on timer tick");
 b.Cancel("QuickSL started");
@@ -54,6 +63,54 @@ b = New(1, 2);
 b.Vote("request", 2, true, now);
 Check(b.BeginPrepare("daily", "daily", now, allowSameSeed: true), "daily restart accepts its fixed seed");
 Check(b.NewSeed == "daily" && b.Phase == RestartPhase.Preparing, "daily fixed seed enters preparation");
+
+b = New(1, 2);
+Check(!b.Accepted && b.Vote("request", 2, true, now) && b.Accepted, "last vote decides immediately");
+Check(!b.Vote("request", 1, false, now) && b.Accepted, "a late rejection cannot undo acceptance");
+Check(New(1).Accepted, "solo confirmation is final");
+var loss = new LossSettlement();
+int attempts = 0;
+try { loss.Record(() => { attempts++; throw new IOException("partial write"); }); }
+catch (IOException) { }
+loss.Record(() => attempts++);
+Check(loss.Attempted && attempts == 1, "partial native write never repeated");
+loss = new LossSettlement();
+loss.Record(() => attempts++);
+loss.Record(() => attempts++);
+Check(attempts == 2, "each new request has an independent, single loss");
+
+foreach (var pair in new[] { ("0.8.1", "0.8.9"), ("0.7.0", "0.7.12"), ("1.2.0", "1.2.1") })
+    Check(RestartCompatibility.SameFamily(pair.Item1, pair.Item2) && RestartCompatibility.SameFamily(pair.Item2, pair.Item1),
+        $"symmetric compatible series {pair}");
+foreach (string other in new[] { "0.6.2", "0.8.0", "1.7.0", "0.7.1-dev", "0.7", "0.7.01", "0.7.1.2", " 0.7.0", "" })
+    Check(!RestartCompatibility.SameFamily("0.7.0", other), "reject different or invalid version " + other);
+Check(!RestartCompatibility.SameFamily("0.6.1", "0.6.2"), "legacy peers did not negotiate patches");
+string[] localMods = ["Other-1.0.0", "SeedRestart-0.7.0"];
+string[] remoteMods = ["Other-2.0.0", "SeedRestart-0.7.9"];
+Check(RestartCompatibility.AllowPatch(localMods, remoteMods) && RestartCompatibility.AllowPatch(remoteMods, localMods),
+    "Rebirth patch comparison independent of other native checks");
+Check(!RestartCompatibility.AllowPatch(localMods, null) && !RestartCompatibility.AllowPatch(localMods, ["SeedRestartX-0.7.0"]) &&
+    !RestartCompatibility.AllowPatch(localMods, [..remoteMods, "SeedRestart-0.7.1"]) &&
+    !RestartCompatibility.AllowPatch(localMods, ["SeedRestart-0.6.2"]), "missing, duplicate, lookalike or legacy mod stays blocked");
+Check(RestartCompatibility.Display("SeedRestart-0.7.0") == "Rebirth 0.7.0" &&
+    RestartCompatibility.Display("Other-1.0.0") == "Other-1.0.0", "only our room display name changes");
+var packet = new Envelope { Kind = MessageKind.Accepted, RequestId = Guid.NewGuid().ToString("N"),
+    Members = [1, 2], Votes = [1, 2], RunToken = new string('F', 64), Version = "0.7.9" };
+Check(Envelope.Parse(JsonSerializer.Serialize(packet)).Kind == MessageKind.Accepted, "patch packet round trip");
+bool Invalid(string json)
+{
+    try { Envelope.Parse(json); return false; }
+    catch (Exception e) when (e is InvalidDataException or JsonException) { return true; }
+}
+foreach (var bad in new[] { packet with { Protocol = 2 }, packet with { Version = "0.8.0" },
+    packet with { Kind = (MessageKind)512 }, packet with { Members = [1, 1] }, packet with { Votes = [1, 1] },
+    packet with { Votes = [3] }, packet with { Members = null! }, packet with { RequestId = "../bad" },
+    packet with { VoteSeconds = 2 }, packet with { Acts = [null!] } })
+    Check(Invalid(JsonSerializer.Serialize(bad)), "malformed or incompatible packet rejected");
+Check(Invalid("{}") && Invalid("{") && Invalid(new string('x', 16001)), "missing fields, truncated and oversized packets");
+foreach (string label in new[] { "新局开始失败，请手动重开。", "Rebirth · 重开失败", "正在检查联机兼容性…",
+    "当前游戏接口与 Rebirth 不兼容，已取消重开，本局不受影响。", "联机兼容性检查失败或超时，已取消重开，本局不受影响。" })
+    Check(EnglishText.Translate(label) != label, "localized " + label);
 
 var quotes = QuoteCatalog.Parse("""{"version":1,"quotes":[" A ","B","A","",null]}""");
 Check(quotes.Error == null && quotes.Count == 2 && quotes.Quotes.SequenceEqual(["A", "B"]),

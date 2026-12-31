@@ -2,7 +2,7 @@
   "id": "SeedRestart",
   "name": "Rebirth",
   "author": "Foreverain",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "快速换种重开，旧局记为失败。可在模组设置中切换语言。 / Restart with a new seed and record the old run as a loss. Select English in Settings → Mods → Rebirth.",
   "has_pck": false,
   "has_dll": true,

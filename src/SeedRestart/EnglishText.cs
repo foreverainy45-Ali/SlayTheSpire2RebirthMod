@@ -5,6 +5,13 @@ internal static class EnglishText
 {
     private static readonly Dictionary<string, string> Labels = new(StringComparer.Ordinal)
     {
+        ["未安装"] = "Not installed",
+        ["当前游戏接口与 Rebirth 不兼容，已取消重开，本局不受影响。"] = "This game build is incompatible with Rebirth. Restart canceled. Your run is unchanged.",
+        ["正在检查联机兼容性…"] = "Checking co-op compatibility…",
+        ["联机兼容性检查失败或超时，已取消重开，本局不受影响。"] = "Co-op compatibility check failed or timed out. Restart canceled. Your run is unchanged.",
+        ["Rebirth · 重开失败"] = "Rebirth · Restart Failed",
+        ["新局开始失败，请手动重开。"] = "Failed to start a new run. Please start a new run manually.",
+        ["正在等待房主确认取消…"] = "Waiting for the host to cancel…",
         ["只改变本机的 Rebirth 界面。等待语录保留原文。"] = "Only affects Rebirth on this device. Loading quotes stay in their original language.",
         ["换种重开快捷键"] = "Restart hotkey",
         ["01 操作"] = "01 Controls",
