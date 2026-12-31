@@ -3,7 +3,6 @@ using System.Reflection;
 using Godot;
 using JmcModLib.Config;
 using JmcModLib.Config.UI;
-using JmcModLib.Prefabs;
 using MegaCrit.Sts2.Core.Debug;
 using SeedRestart.Core;
 
@@ -143,5 +142,5 @@ public static class RestartSettings
         catch (Exception e) { Message("打开目录失败", e.Message); }
     }
 
-    internal static void Message(string title, string body) => _ = JmcConfirmationPopup.ShowMessageAsync(ModText.T(title), ModText.T(body), ModText.T("知道了"), true, Assembly);
+    internal static void Message(string title, string body) => _ = RestartUi.MessageAsync(title, body);
 }

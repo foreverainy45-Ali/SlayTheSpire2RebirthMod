@@ -49,20 +49,36 @@ for($round=1;$round -le $Count;$round++) {
     $beforeActs=@((ConvertTo-Json -InputObject $before[0].acts -Compress),(ConvertTo-Json -InputObject $before[1].acts -Compress))
     $beforeModifiers=@((ConvertTo-Json -InputObject $before[0].modifiers -Compress -Depth 20),(ConvertTo-Json -InputObject $before[1].modifiers -Compress -Depth 20))
 
-    # First prove that the other player's native Reject button cancels without recording a loss.
-    Command $initiator request_ui
-    $null=Await-Pair {param($h,$c) if($initiator -eq 'host'){$h.popupOpen}else{$c.popupOpen}}
-    Command $initiator confirm_ui
-    $null=Await-Pair {param($h,$c) $h.request -and $c.request -and
-        (($initiator -eq 'host' -and $h.nativeVoteOpen) -or ($initiator -eq 'client' -and $c.nativeVoteOpen)) -and
-        (($voter -eq 'host' -and $h.popupOpen) -or ($voter -eq 'client' -and $c.popupOpen))}
-    Command $voter cancel_ui
-    $canceled=Await-Pair {param($h,$c) !$h.request -and !$c.request -and !$h.popupOpen -and !$c.popupOpen}
-    for($i=0;$i -lt 2;$i++) {
-        if($canceled[$i].seed -ne $oldSeed -or [long]$canceled[$i].losses -ne [long]$before[$i].losses -or
-            [long]$canceled[$i].runs -ne [long]$before[$i].runs -or [int]$canceled[$i].historyFiles -ne [int]$before[$i].historyFiles) {
-            throw 'Multiplayer rejection changed seed or failure records'
+    # Exercise the real stone buttons and dismiss both players' localized notices.
+    foreach ($action in 'cancel_vote_ui','cancel_ui') {
+        Command $initiator request_ui
+        $null=Await-Pair {param($h,$c) if($initiator -eq 'host'){$h.popupOpen}else{$c.popupOpen}}
+        Command $initiator confirm_ui
+        $null=Await-Pair {param($h,$c) $h.request -and $c.request -and
+            (($initiator -eq 'host' -and $h.nativeVoteOpen) -or ($initiator -eq 'client' -and $c.nativeVoteOpen)) -and
+            (($voter -eq 'host' -and $h.popupOpen) -or ($voter -eq 'client' -and $c.popupOpen))}
+        if ($action -eq 'cancel_vote_ui') { Command $initiator $action } else { Command $voter $action }
+        $notices=Await-Pair {param($h,$c) !$h.request -and !$c.request -and $h.popupOpen -and $c.popupOpen}
+        foreach ($notice in $notices) {
+            $expected=if ($action -eq 'cancel_vote_ui') {
+                if ($notice.language -eq 'English') {'The initiator canceled the restart.'} else {'发起人取消了重开'}
+            } else {
+                if ($notice.language -eq 'English') {'A player declined the restart.'} else {'玩家拒绝了重开请求'}
+            }
+            if ($notice.fallbackOpen -or $notice.popupText -notcontains $expected) {
+                throw "Expected native notice '$expected', saw '$($notice.popupText)'"
+            }
         }
+        Command host confirm_ui
+        Command client confirm_ui
+        $canceled=Await-Pair {param($h,$c) !$h.request -and !$c.request -and !$h.popupOpen -and !$c.popupOpen}
+        for($i=0;$i -lt 2;$i++) {
+            if($canceled[$i].seed -ne $oldSeed -or [long]$canceled[$i].losses -ne [long]$before[$i].losses -or
+                [long]$canceled[$i].runs -ne [long]$before[$i].runs -or [int]$canceled[$i].historyFiles -ne [int]$before[$i].historyFiles) {
+                throw 'Cancellation changed seed or failure records'
+            }
+        }
+        Write-Output "PASS $initiator $action native notices on both peers, no loss"
     }
 
     # Then approve the same flow and require a local loss/history record on both peers.

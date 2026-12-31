@@ -39,6 +39,9 @@ if($Players -ge 3){
         if([long]$states[$i].losses -ne [long]$beforeReject[$i].losses -or [long]$states[$i].runs -ne [long]$beforeReject[$i].runs -or
             [int]$states[$i].historyFiles -ne [int]$beforeReject[$i].historyFiles){throw 'Rejected vote wrote a failure record'}
     }
+    $null=Await-Group {param($g) !($g|Where-Object {!$_.popupOpen})}
+    foreach ($mode in $modes) { Command $mode confirm_ui }
+    $null=Await-Group {param($g) !($g|Where-Object popupOpen)}
     Write-Output "PASS $Players-player partial consent + rejection preserves run"
     $results+=@{players=$Players; scenario='partial-consent-reject'; passed=$true}
     $beforeSl=@($states)

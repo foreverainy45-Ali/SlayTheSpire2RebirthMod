@@ -24,6 +24,10 @@ namespace SeedRestart;
 // Compiled only into isolated integration-test builds. Never included in distribution.
 internal static class RuntimeProbe
 {
+    // Allow a second isolated QA pair while a manual co-op session is open.
+    private static ushort _testPort;
+    private static void UseTestPort(ref ushort port) => port = _testPort;
+
     private static string? _fault;
     internal static void Fault(string point)
     {
@@ -39,6 +43,13 @@ internal static class RuntimeProbe
         if (!OS.GetUserDataDir().Contains("SlayTheSpire2_SeedRestart_Test", StringComparison.Ordinal))
             throw new InvalidOperationException("Probe refuses to touch a real game profile: " + OS.GetUserDataDir());
         Directory.CreateDirectory(directory);
+        if (ushort.TryParse(System.Environment.GetEnvironmentVariable("SEEDRESTART_PROBE_PORT"), out _testPort) && _testPort > 1024)
+        {
+            var prefix = new HarmonyMethod(typeof(RuntimeProbe), nameof(UseTestPort));
+            const string transport = "MegaCrit.Sts2.Core.Multiplayer.Transport.ENet.";
+            ModEntry.Harmony.Patch(AccessTools.Method(transport + "ENetHost:StartHost"), prefix: prefix);
+            ModEntry.Harmony.Patch(AccessTools.Method(transport + "ENetClient:ConnectToHost"), prefix: prefix);
+        }
         if (System.Environment.GetEnvironmentVariable("SEEDRESTART_PROBE_AUTO_SL") == "1")
         {
             var quickSl = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "QuickSL");
@@ -175,6 +186,10 @@ internal static class RuntimeProbe
                             case "reject":
                                 if (!PressPopupButton(false)) AccessTools.Method(typeof(RestartController), "Vote").Invoke(controller, [false]);
                                 break;
+                            case "cancel_vote_ui":
+                                var button = game.GetNode<NVerticalPopup>("SeedRestartVoteWaiting/NativeStoneVotePopup/VerticalPopup").NoButton;
+                                button.EmitSignal(MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl.SignalName.Released, button);
+                                break;
                             case "cancel": AccessTools.Method(typeof(RestartController), "Abort").Invoke(controller, ["probe cancellation"]); break;
                             case "preview": controller.PreviewWaiting(); break;
                             case "close_preview":
@@ -241,6 +256,10 @@ internal static class RuntimeProbe
                     request, committed = controller.IsCommitted,
                     nativeLoadingOpen = controller.NativeLoadingOpen,
                     nativeVoteOpen = controller.NativeVoteOpen,
+                    waitingText = controller.NativeVoteOpen
+                        ? game.GetNodeOrNull<Node>("SeedRestartVoteWaiting/NativeStoneVotePopup")?.FindChildren("*", "", true, false)
+                            .OfType<RichTextLabel>().Select(label => label.Text).Where(t => t.Length > 0).ToArray()
+                        : null,
                     loadingStatus = controller.LoadingStatus,
                     loadingQuote = controller.LoadingQuote,
                     renderedQuote = controller.RenderedQuote,
@@ -251,6 +270,7 @@ internal static class RuntimeProbe
                     slBusy = new QuickSlCompatibilityView(controller).Busy,
                     pauseMenuButtonRegistered = PauseMenuRegistry.GetEntries(typeof(RestartMenu).Assembly)
                         .Any(e => e.Key == "seed_restart.pause_menu.rebirth"),
+                    fallbackOpen = game.HasNode("SeedRestartOverlay"),
                     popupOpen = NModalContainer.Instance?.OpenModal != null,
                     popupAvailable = JmcConfirmationPopup.IsAvailable,
                     losses = ReadLosses(localPlayer),

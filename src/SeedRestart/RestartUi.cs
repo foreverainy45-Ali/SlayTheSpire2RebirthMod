@@ -1,5 +1,7 @@
 using Godot;
 using HarmonyLib;
+using JmcModLib.Prefabs;
+using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.addons.mega_text;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -46,13 +48,47 @@ internal sealed class RestartUi
     public void ShowPreview(string? quote)
     {
         Close();
-        CreatePersistentVotePopup("preview", ModText.T("正在加载新局资源…（仅预览）"), ModText.T("关闭预览"), Close);
-        _quoteLabel = CreateQuoteLabel(_loadingPanel!, quote);
+        string status = ModText.T("正在加载新局资源…（仅预览）");
+        string close = ModText.T("关闭预览");
+        try
+        {
+            CreatePersistentVotePopup("preview", status, close, Close);
+            _quoteLabel = CreateQuoteLabel(_loadingPanel!, quote);
+        }
+        catch (Exception e)
+        {
+            Log.Warn("[Rebirth] Native preview unavailable: " + e.Message);
+            CloseNativePopup();
+            ShowOverlay("preview-fallback", status + "\n\n" + quote, (close, Close));
+        }
     }
-    public void Show(string key, string text, params (string Label, Action Action)[] actions)
+
+    // Jmc returns a completed false task when it cannot create the native popup.
+    // A later false result means the player closed it or the scene was removed.
+    public static async Task MessageAsync(string title, string body)
     {
-        CloseLoadingPopup();
-        ShowOverlay(key, text, actions);
+        string heading = ModText.T(title), text = ModText.T(body), ok = ModText.T("知道了");
+        try
+        {
+            if (NModalContainer.Instance?.OpenModal != null) return;
+#if RUNTIME_PROBE
+            RuntimeProbe.Fault("notice");
+#endif
+            var popup = JmcConfirmationPopup.ShowMessageAsync(heading, text, ok, true, typeof(RestartUi).Assembly);
+            if (!popup.IsCompletedSuccessfully || popup.Result)
+            {
+                await popup;
+                return;
+            }
+            Log.Warn("[Rebirth] Native notice could not be created.");
+        }
+        catch (Exception e)
+        {
+            Log.Warn("[Rebirth] Native notice unavailable: " + e.Message);
+        }
+        if (NGame.Instance is not { } game || !GodotObject.IsInstanceValid(game) || !game.IsInsideTree()) return;
+        var view = ModEntry.Controller?.View ?? new RestartUi(game);
+        view.ShowOverlay("notice-fallback:" + heading + text, heading + "\n\n" + text, (ok, view.CloseOverlay));
     }
 
     public void ShowLoading(string status, string? quote)
@@ -76,7 +112,7 @@ internal sealed class RestartUi
         {
             // Scene teardown can dispose the native view before its handle observes closure.
         }
-        catch (InvalidOperationException e)
+        catch (Exception e)
         {
             Log.Warn("[SeedRestart] Native loading popup could not be updated; reopening or using fallback: " + e.Message);
         }
@@ -111,7 +147,7 @@ internal sealed class RestartUi
                 return;
             }
         }
-        catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException)
+        catch (Exception e)
         {
             Log.Warn("[SeedRestart] Native vote popup could not be updated; reopening or using fallback: " + e.Message);
         }
