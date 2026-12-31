@@ -1,9 +1,9 @@
 param(
-    [ValidateSet('single','host','client','client2','client3')][string]$Mode='single',
+    [ValidatePattern('^(single|host|client(?:[2-9]|[1-9][0-9]+)?)$')][string]$Mode='single',
     [ValidateSet('Standard','Daily','Blitz','Dread')][string]$GameMode='Standard',
     [switch]$Windowed,
     [switch]$Official,
-    [ValidateRange(2,4)][int]$Players=2,
+    [ValidateRange(2,65535)][int]$Players=2,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*$')][string]$Cohort
 )
 $ErrorActionPreference='Stop'
@@ -28,7 +28,7 @@ if ($Mode -eq 'host') {
     $argsList+=@('--fastmp',$hostMode,'--clientId','1')
 }
 if ($Mode.StartsWith('client')) {
-    $clientId=switch($Mode){'client'{'1000'} 'client2'{'1001'} 'client3'{'1002'}}
+    $clientId=if ($Mode -eq 'client') {1000} else {999 + [int]$Mode.Substring(6)}
     $argsList+=@('--fastmp','join','--clientId',$clientId)
 }
 $windowStyle=if($Windowed){'Normal'}else{'Hidden'}

@@ -1,6 +1,6 @@
-param([ValidateSet('single','host','client','client2','client3')][string]$Mode = 'single', [switch]$Official,
+param([ValidatePattern('^(single|host|client(?:[2-9]|[1-9][0-9]+)?)$')][string]$Mode = 'single', [switch]$Official,
     [ValidatePattern('^[A-Za-z0-9]+$')][string]$Cohort,
-    [string]$ProbeBuild)
+    [string]$ProbeBuild, [switch]$LimitBreak)
 $ErrorActionPreference = 'Stop'
 $workspace = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $source = 'I:\SteamLibrary\steamapps\common\Slay the Spire 2'
@@ -25,28 +25,26 @@ foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File) {
     }
 }
 $overridePath = Join-Path $target 'override.cfg'
-Copy-Item -LiteralPath (Join-Path $workspace "tests\runtime\override-$Mode.cfg") -Destination $overridePath -Force
-if ($Official -or $Cohort) {
-    $overrideText = [System.IO.File]::ReadAllText($overridePath)
-    $suffix = if ($Cohort) { $Cohort } else { 'Official' }
-    $overrideText = $overrideText.Replace("SlayTheSpire2_SeedRestart_Test$((Get-Culture).TextInfo.ToTitleCase($Mode))", "SlayTheSpire2_SeedRestart_Test$suffix$((Get-Culture).TextInfo.ToTitleCase($Mode))")
-    [System.IO.File]::WriteAllText($overridePath, $overrideText)
-}
-$profileMode = (Get-Culture).TextInfo.ToTitleCase($Mode)
+$profileMode = (Get-Culture).TextInfo.ToTitleCase($Mode.ToLowerInvariant())
 $testUserDir = Join-Path $env:APPDATA ('SlayTheSpire2_SeedRestart_Test' + $(if($Cohort){$Cohort}elseif($Official){'Official'}else{''}) + $profileMode)
-if ([System.IO.Path]::GetFileName($testUserDir) -notmatch '^SlayTheSpire2_SeedRestart_Test[A-Za-z0-9]*(Single|Host|Client[23]?)$') { throw 'Unsafe test profile' }
+if ([System.IO.Path]::GetFileName($testUserDir) -notmatch '^SlayTheSpire2_SeedRestart_Test[A-Za-z0-9]*(Single|Host|Client[0-9]*)$') { throw 'Unsafe test profile' }
 New-Item -ItemType Directory -Path $testUserDir -Force | Out-Null
+$profileName = [IO.Path]::GetFileName($testUserDir)
+[IO.File]::WriteAllText($overridePath, "[application]`nconfig/use_custom_user_dir=true`nconfig/custom_user_dir_name=`"$profileName`"`n")
 if (!(Test-Path -LiteralPath (Join-Path $testUserDir 'settings.save'))) {
     Copy-Item -LiteralPath (Join-Path $workspace 'tests\runtime\settings.save') -Destination (Join-Path $testUserDir 'settings.save')
 }
-$account = switch($Mode) { 'client' { '1000' } 'client2' { '1001' } 'client3' { '1002' } default { '1' } }
+$account = if ($Mode -eq 'client') {1000} elseif ($Mode -match '^client([0-9]+)$') {999 + [int]$Matches[1]} else {1}
 $scoped = Join-Path $testUserDir "default\$account"
 New-Item -ItemType Directory -Path $scoped -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $workspace 'tests\runtime\settings.save') -Destination (Join-Path $scoped 'settings.save') -Force
 $testMods = Join-Path $target 'mods'
 New-Item -ItemType Directory -Path $testMods -Force | Out-Null
-foreach ($id in @('3747526103','3747539544','3747533700')) {
+$modIds = @('3747526103','3747539544','3747533700')
+if ($LimitBreak) { $modIds += '3747602295','3747606832' }
+foreach ($id in $modIds) {
     $modSource = "I:\SteamLibrary\steamapps\workshop\content\2868840\$id"
+    if ($LimitBreak -and $id -in '3747602295','3747606832' -and !(Test-Path -LiteralPath $modSource)) { throw "Missing test dependency $id" }
     if (Test-Path -LiteralPath $modSource) { Copy-Item -LiteralPath $modSource -Destination $testMods -Recurse -Force }
 }
 $testMod = Join-Path $testMods 'SeedRestart'

@@ -96,11 +96,34 @@ Check(RestartCompatibility.Display("SeedRestart-0.7.0") == "Rebirth 0.7.0" &&
     RestartCompatibility.Display("Other-1.0.0") == "Other-1.0.0", "only our room display name changes");
 var packet = new Envelope { Kind = MessageKind.Accepted, RequestId = Guid.NewGuid().ToString("N"),
     Members = [1, 2], Votes = [1, 2], RunToken = new string('F', 64), Version = "0.7.9" };
-Check(Envelope.Parse(JsonSerializer.Serialize(packet)).Kind == MessageKind.Accepted, "patch packet round trip");
+Check(Envelope.Parse(JsonSerializer.Serialize(packet), 2).Kind == MessageKind.Accepted, "patch packet round trip");
 bool Invalid(string json)
 {
-    try { Envelope.Parse(json); return false; }
+    try { Envelope.Parse(json, 2); return false; }
     catch (Exception e) when (e is InvalidDataException or JsonException) { return true; }
+}
+foreach (int size in new[] { 5, 8, 16, 24 })
+{
+    ulong[] ids = Enumerable.Range(0, size).Select(i => ulong.MaxValue - (ulong)i).ToArray();
+    var vote = new RestartBallot("room", "run", ids, ids[4], now);
+    foreach (ulong id in ids.Skip(1)) vote.Vote("room", id, true, now);
+    Check(!vote.Accepted && vote.Initiator == ids[4] && vote.Votes.Count == size - 1,
+        $"{size} players: fifth player initiates, last vote still required");
+    var summary = VoteSummary.Expanded(ids, vote.Votes.ToArray(), vote.Initiator, ids[1], 20, false, true);
+    Check(summary.Contains($"Approved: {size - 1}/{size}") && summary.Contains("You voted yes") && summary.Contains("Waiting: P1"),
+        $"{size} players: compact stone shows remaining voter");
+    vote.Vote("room", ids[0], true, now);
+    var full = packet with { Members = ids, Votes = ids, Initiator = vote.Initiator };
+    string wire = JsonSerializer.Serialize(full);
+    Check(Envelope.Parse(wire, size).Votes.SequenceEqual(ids) && Invalid(wire),
+        $"{size} players: packet fits its own room but not a smaller room");
+    Check(vote.Accepted && vote.BeginPrepare("new", "old", now), $"{size} players: all votes required");
+    foreach (ulong id in ids.Skip(1)) vote.Ready("room", id, now);
+    Check(!vote.Commit(now) && vote.Ready("room", ids[0], now) && vote.Commit(now),
+        $"{size} players: all ready required");
+    foreach (ulong id in ids.Skip(1)) vote.MarkLoaded("room", id);
+    Check(!vote.AllLoaded && vote.MarkLoaded("room", ids[0]) && vote.AllLoaded,
+        $"{size} players: all loaded required");
 }
 foreach (var bad in new[] { packet with { Protocol = 2 }, packet with { Version = "0.8.0" },
     packet with { Kind = (MessageKind)512 }, packet with { Members = [1, 1] }, packet with { Votes = [1, 1] },

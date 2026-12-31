@@ -17,5 +17,5 @@ public struct RestartMessage : INetMessage
     public void Serialize(PacketWriter writer) => writer.WriteString(Json);
     public void Deserialize(PacketReader reader) => Json = reader.ReadString();
     public static RestartMessage From(Envelope envelope) => new() { Json = JsonSerializer.Serialize(envelope with { Version = Core.RestartCompatibility.Version }) };
-    public readonly Envelope Parse() => Envelope.Parse(Json);
+    public readonly Envelope Parse(int rosterSize) => Envelope.Parse(Json, rosterSize);
 }

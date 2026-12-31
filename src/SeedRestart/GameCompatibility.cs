@@ -127,9 +127,12 @@ internal static class GameCompatibility
     {
         var listener = DispatchProxy.Create<IStartRunLobbyListener, NoOpLobbyListener>();
         var constructor = LobbyConstructor() ?? throw new MissingMethodException("Compatible StartRunLobby constructor");
+        // This transient lobby reuses the connection. Its capacity must fit every
+        // existing slot, without changing the host's admission policy or transport.
+        int capacity = Math.Max(4, plan.LobbyPlayers.Count);
         var hidden = (StartRunLobby)constructor.Invoke(constructor.GetParameters().Length == 5
-            ? [plan.NewState.GameMode, IsCustomGame(plan.NewState), service, listener, 4]
-            : [plan.NewState.GameMode, service, listener, 4]);
+            ? [plan.NewState.GameMode, IsCustomGame(plan.NewState), service, listener, capacity]
+            : [plan.NewState.GameMode, service, listener, capacity]);
         var playersProperty = AccessTools.Property(typeof(StartRunLobby), "Players")
             ?? throw new MissingMemberException("StartRunLobby.Players");
         var players = playersProperty.GetValue(hidden) as IList

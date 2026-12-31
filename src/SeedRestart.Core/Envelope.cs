@@ -23,14 +23,15 @@ public sealed record Envelope
     public int VoteSeconds { get; init; } = 30;
     public long VotingDeadlineUnixMs { get; init; }
 
-    public static Envelope Parse(string json)
+    public static Envelope Parse(string json, int rosterSize)
     {
         if (json is null || json.Length > 16000) throw new InvalidDataException("Invalid restart packet size");
         var value = JsonSerializer.Deserialize<Envelope>(json) ?? throw new InvalidDataException("Empty packet");
         if (value.Protocol != RestartCompatibility.Protocol || !RestartCompatibility.SameFamily(RestartCompatibility.Version, value.Version) ||
             !Enum.IsDefined(value.Kind) || value.VoteSeconds is not (30 or 60 or 90) ||
             value.VotingDeadlineUnixMs is < 0 or > 253402300799999 ||
-            value.Members is not { Length: <= 4 } || value.Votes is not { Length: <= 4 } ||
+            value.Members == null || value.Votes == null || value.Members.Length > rosterSize ||
+            value.Votes.Length > value.Members.Length ||
             value.Members.Distinct().Count() != value.Members.Length ||
             value.Votes.Distinct().Count() != value.Votes.Length || value.Votes.Except(value.Members).Any() ||
             !Guid.TryParseExact(value.RequestId, "N", out _) || value.RunToken is not { Length: 64 } ||

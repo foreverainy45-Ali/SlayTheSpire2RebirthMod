@@ -205,9 +205,15 @@ internal sealed class RestartController
         if (!GameCompatibility.IsSupportedMode(state.GameMode))
             return "当前模式尚未验证兼容（支持普通、每日、Blitz、Dread）";
         if (state.Modifiers.Any(m => m.GetType().Assembly != typeof(RunState).Assembly)) return "当前自定义修正项尚未验证兼容";
-        if (state.Players.Count is < 1 or > 4 || _net.Type is not (NetGameType.Singleplayer or NetGameType.Host or NetGameType.Client)) return "当前联机模式不受支持";
+        if (state.Players.Count < 1 || _net.Type is not (NetGameType.Singleplayer or NetGameType.Host or NetGameType.Client)) return "当前联机模式不受支持";
         if (GameCompatibility.ManagerFlag(manager, "IsChangingRooms") || _game.Transition.InTransition || _net.IsGameLoading) return "正在切换场景，请稍后重试";
-        if (IsMulti && !state.Players.Select(p => p.NetId).ToHashSet().SetEquals(CurrentMembers())) return "请等待所有原对局玩家连接完成";
+        if (IsMulti)
+        {
+            var roster = state.Players.Select(p => p.NetId).ToHashSet();
+            var connected = CurrentMembers();
+            if (roster.Count != state.Players.Count || connected.Length != roster.Count ||
+                !roster.Contains(_net.NetId) || !roster.SetEquals(connected)) return "请等待所有原对局玩家连接完成";
+        }
         return null;
     }
 
@@ -242,6 +248,7 @@ internal sealed class RestartController
         else { _pendingRequest = message; _deadline = Now.AddSeconds(10); Send(message); }
     }
 
+    private const int ClientGraceSeconds = 2;
     private const string CheckFailed = "联机兼容性检查失败或超时，已取消重开，本局不受影响。";
     private const string Unsupported = "当前游戏接口与 Rebirth 不兼容，已取消重开，本局不受影响。";
     private bool Checking => _request?.Kind == MessageKind.Check;
@@ -345,7 +352,10 @@ internal sealed class RestartController
         // Handlers must not synchronously recurse into the bus or destroy the current scene.
         try
         {
-            var envelope = message.Parse();
+            // During scene teardown RunState may be null. Keep the frozen quorum
+            // as the packet limit until the last peer has acknowledged the new run.
+            int rosterSize = _request?.Members.Length ?? RunManager.Instance.DebugOnlyGetState()?.Players.Count ?? 0;
+            var envelope = message.Parse(rosterSize);
             Callable.From(() => Handle(envelope, sender)).CallDeferred();
         }
         catch (Exception e) { Log.Warn("[SeedRestart] Invalid message: " + e.Message); }
@@ -405,7 +415,7 @@ internal sealed class RestartController
                     case MessageKind.Ballot when !_accepted:
                         if (!e.Votes.Contains(e.Initiator) || e.VotingDeadlineUnixMs == 0) return;
                         bool firstBallot = Checking;
-                        if (firstBallot) _deadline = Now.AddSeconds(e.VoteSeconds + 2);
+                        if (firstBallot) _deadline = Now.AddSeconds(e.VoteSeconds + ClientGraceSeconds);
                         _request = e;
                         if (firstBallot && _approved && !e.Votes.Contains(_net.NetId)) Vote(true);
                         break;
@@ -928,8 +938,11 @@ internal sealed class RestartController
             _ = PromptForVoteAsync(_request.RequestId);
             return;
         }
-        int seconds = Math.Max(0, (int)(_deadline - Now).TotalSeconds);
-        string text = ModText.English
+        // The client's network grace period is not additional voting time.
+        int seconds = Math.Max(0, (int)(_deadline - Now).TotalSeconds - (IsHost ? 0 : ClientGraceSeconds));
+        string text = _request.Members.Length > 4
+            ? VoteSummary.Expanded(_request.Members, _request.Votes, _request.Initiator, _net!.NetId, seconds, IsDaily, ModText.English)
+            : ModText.English
             ? $"{(IsDaily ? "Restart with today's seed?" : "Restart with a new seed?")}\nApproved: {_request.Votes.Length}/{_request.Members.Length}   {seconds}s left\n" +
               string.Join("  ", _request.Members.Select((id, i) => $"P{i + 1}: {(_request.Votes.Contains(id) ? "Yes" : "Waiting")}"))
             : $"{(IsDaily ? "请求以当日固定种子重开" : "请求以新随机种子重开")}\n同意 {_request.Votes.Length}/{_request.Members.Length}　剩余 {seconds} 秒\n" +

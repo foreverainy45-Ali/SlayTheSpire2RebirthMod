@@ -1,4 +1,4 @@
-param([ValidateSet('single','host','client','client2','client3')][string]$Mode='single', [ValidateSet('request','request_ui','confirm_ui','cancel_ui','cancel_vote_ui','agree','reject','cancel','sl','combat','screenshot','exit')][string]$Operation, [switch]$Official,
+param([ValidatePattern('^(single|host|client(?:[2-9]|[1-9][0-9]+)?)$')][string]$Mode='single', [ValidateSet('request','request_ui','confirm_ui','cancel_ui','cancel_vote_ui','agree','reject','cancel','sl','combat','screenshot','exit')][string]$Operation, [switch]$Official,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*$')][string]$Cohort)
 $ErrorActionPreference='Stop'
 $testKey=if($Official){"official-$Mode"}else{$Mode}

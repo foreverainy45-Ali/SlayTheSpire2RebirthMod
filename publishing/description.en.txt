@@ -13,7 +13,7 @@ Rebirth defaults to Simplified Chinese. Go to Settings → Mods → Rebirth → 
 [/list]
 [h2]How it works[/h2]
 [list]
-[*]Play solo or with 2–4 players. In co-op, everyone must agree. You stay in the same lobby and each player takes one loss. A declined or expired vote costs nothing.
+[*]Play solo or in co-op. Everyone in the run must agree, including players added by a lobby expansion mod. You stay in the same lobby and each player takes one loss. A declined or expired vote costs nothing.
 [*]Daily Climb keeps the day's seed and modifiers. Dread keeps each player's character and rotation status. The game applies its usual streak rules.
 [*]Set a hotkey, toggle solo confirmation, or customize loading quotes. Hosts can control who starts a vote and how long it lasts.
 [/list]
